@@ -1,8 +1,11 @@
-import OpenAI from "openai";
+import { GoogleGenAI } from "@google/genai";
 
-const openai = new OpenAI({
+const ai = new GoogleGenAI({
   apiKey: process.env.AI_INTEGRATIONS_GEMINI_API_KEY,
-  baseURL: process.env.AI_INTEGRATIONS_GEMINI_BASE_URL,
+  httpOptions: {
+    apiVersion: "",
+    baseUrl: process.env.AI_INTEGRATIONS_GEMINI_BASE_URL,
+  },
 });
 
 interface ExtractionSchema {
@@ -51,13 +54,12 @@ INSTRUCTIONS:
 Return ONLY valid JSON, no additional text.`;
 
     try {
-      const response = await openai.chat.completions.create({
+      const response = await ai.models.generateContent({
         model: "gemini-2.5-flash",
-        messages: [{ role: "user", content: prompt }],
-        max_tokens: 2048,
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
       });
 
-      const content = response.choices[0]?.message?.content || "";
+      const content = response.text || "";
       const jsonMatch = content.match(/\{[\s\S]*\}/);
       if (!jsonMatch) {
         throw new Error("No JSON found in response");
@@ -83,24 +85,22 @@ Return ONLY valid JSON, no additional text.`;
     knowledgeContext: string
   ): Promise<string> {
     try {
-      const response = await openai.chat.completions.create({
-        model: "gemini-2.5-flash",
-        messages: [
-          {
-            role: "system",
-            content: `${systemPrompt}
+      const fullPrompt = `${systemPrompt}
 
 KNOWLEDGE BASE CONTEXT:
 ${knowledgeContext || "No additional context available."}
 
-You are a helpful assistant that helps customers with their inquiries. Be friendly, professional, and helpful. Answer questions based on the knowledge base context provided. If you don't have enough information, guide the customer to provide more details about their needs. Respond in Romanian language.`
-          },
-          { role: "user", content: message }
-        ],
-        max_tokens: 1024,
+You are a helpful assistant that helps customers with their inquiries. Be friendly, professional, and helpful. Answer questions based on the knowledge base context provided. If you don't have enough information, guide the customer to provide more details about their needs. Respond in Romanian language.
+
+USER MESSAGE:
+${message}`;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: [{ role: "user", parts: [{ text: fullPrompt }] }],
       });
 
-      return response.choices[0]?.message?.content || "Îmi pare rău, nu am putut procesa cererea.";
+      return response.text || "Îmi pare rău, nu am putut procesa cererea.";
     } catch (error) {
       console.error("AI chat error:", error);
       return "Îmi pare rău, dar am o problemă cu procesarea cererii tale. Te rog să încerci din nou sau să ne contactezi direct.";
@@ -108,43 +108,62 @@ You are a helpful assistant that helps customers with their inquiries. Be friend
   }
 
   async transcribeAudio(audioBuffer: Buffer, mimeType: string): Promise<string> {
-    try {
-      const base64Audio = audioBuffer.toString("base64");
-      const dataUrl = `data:${mimeType || "audio/webm"};base64,${base64Audio}`;
-      
-      console.log("[AI] Transcribing audio, size:", audioBuffer.length, "bytes, mime:", mimeType);
-      
-      const response = await openai.chat.completions.create({
-        model: "gemini-2.5-flash",
-        messages: [
-          {
+    const MAX_SIZE = 6 * 1024 * 1024; // 6MB limit (safe margin below 8MB)
+    const MAX_RETRIES = 3;
+    
+    if (audioBuffer.length > MAX_SIZE) {
+      console.error("[AI] Audio too large:", audioBuffer.length, "bytes, max:", MAX_SIZE);
+      throw new Error("Audio file too large. Please record a shorter message.");
+    }
+    
+    const base64Audio = audioBuffer.toString("base64");
+    const audioMime = mimeType || "audio/webm";
+    
+    console.log("[AI] Transcribing audio, size:", audioBuffer.length, "bytes, mime:", audioMime);
+    
+    let lastError: Error | null = null;
+    
+    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model: "gemini-2.5-flash",
+          contents: [{
             role: "user",
-            content: [
+            parts: [
               {
-                type: "image_url",
-                image_url: { url: dataUrl }
+                inlineData: {
+                  mimeType: audioMime,
+                  data: base64Audio
+                }
               },
               {
-                type: "text",
                 text: "Transcrie acest mesaj audio în text. Returnează DOAR transcrierea, nimic altceva. Dacă audio-ul nu este clar sau este gol, returnează 'AUDIO_NECLAR'."
               }
             ]
-          }
-        ],
-        max_tokens: 1024,
-      });
+          }],
+        });
 
-      const transcription = response.choices[0]?.message?.content?.trim() || "";
-      console.log("[AI] Transcription result:", transcription);
-      
-      if (transcription === "AUDIO_NECLAR" || !transcription) {
-        throw new Error("Audio unclear or empty");
+        const transcription = response.text?.trim() || "";
+        console.log("[AI] Transcription result (attempt", attempt + "):", transcription);
+        
+        if (transcription === "AUDIO_NECLAR" || !transcription) {
+          throw new Error("Audio unclear or empty");
+        }
+        return transcription;
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+        console.error(`[AI] Transcription attempt ${attempt} failed:`, lastError.message);
+        
+        if (attempt < MAX_RETRIES) {
+          const delay = Math.pow(2, attempt) * 500; // Exponential backoff: 1s, 2s, 4s
+          console.log(`[AI] Retrying in ${delay}ms...`);
+          await new Promise(resolve => setTimeout(resolve, delay));
+        }
       }
-      return transcription;
-    } catch (error) {
-      console.error("AI transcription error:", error);
-      throw error;
     }
+    
+    console.error("[AI] All transcription attempts failed");
+    throw lastError || new Error("Transcription failed after retries");
   }
 
   async generateMissingFieldsEmail(
@@ -153,12 +172,12 @@ You are a helpful assistant that helps customers with their inquiries. Be friend
     systemPrompt: string
   ): Promise<string> {
     try {
-      const response = await openai.chat.completions.create({
+      const response = await ai.models.generateContent({
         model: "gemini-2.5-flash",
-        messages: [
-          {
-            role: "user",
-            content: `${systemPrompt}
+        contents: [{
+          role: "user",
+          parts: [{
+            text: `${systemPrompt}
 
 Generate a friendly, professional email to request the following missing information from the customer:
 Customer Name: ${clientName}
@@ -171,12 +190,11 @@ The email should:
 4. Thank the customer for their interest
 
 Return ONLY the email body text, no subject line.`
-          }
-        ],
-        max_tokens: 1024,
+          }]
+        }],
       });
 
-      return response.choices[0]?.message?.content || `Dear ${clientName},\n\nThank you for your interest. To provide you with an accurate quote, we need the following additional information:\n\n${missingFields.map(f => `- ${f}`).join("\n")}\n\nPlease reply to this email with these details.\n\nBest regards`;
+      return response.text || `Dear ${clientName},\n\nThank you for your interest. To provide you with an accurate quote, we need the following additional information:\n\n${missingFields.map(f => `- ${f}`).join("\n")}\n\nPlease reply to this email with these details.\n\nBest regards`;
     } catch (error) {
       console.error("AI email generation error:", error);
       return `Dear ${clientName},\n\nThank you for your interest. To provide you with an accurate quote, we need the following additional information:\n\n${missingFields.map(f => `- ${f}`).join("\n")}\n\nPlease reply to this email with these details.\n\nBest regards`;
