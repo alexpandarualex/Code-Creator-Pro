@@ -2,10 +2,8 @@ import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import session from "express-session";
-import fs from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
 import { storage } from "./storage";
+import { widgetScript } from "./widget-content";
 import { z } from "zod";
 import {
   insertTenantSchema,
@@ -1309,7 +1307,14 @@ export async function registerRoutes(
   });
 
   // ========== WIDGET ENDPOINTS ==========
-  // Note: widget.js is served from client/public/ by Vite (dev) and dist/ (prod)
+  
+  // Serve widget.js - inline script for guaranteed availability
+  app.get("/widget.js", (_req: Request, res: Response) => {
+    res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.send(widgetScript);
+  });
 
   // Widget chat endpoint (CORS enabled for external sites)
   app.options("/api/widget/chat", (req: Request, res: Response) => {
