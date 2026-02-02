@@ -1,0 +1,284 @@
+ROLE:
+You are a senior DevOps + Full-Stack + CRM engineer. Build a scalable, domain-agnostic platform called
+“Voice-Driven Service CRM & Offer Automation”.
+
+The platform must be REPLICABLE for ANY SERVICE INDUSTRY (construction, legal, medical services, consulting, HVAC, events, etc.)
+by uploading internal documents and configuring domain rules. The same core system is reused; only the
+Knowledge Base + Domain Configuration change.
+
+CORE IDEA:
+- One CORE PRODUCT (API + DB + Workers)
+- Multiple DOMAINS / TENANTS
+- Each domain defines:
+  - its own Knowledge Base (documents, pricing, rules)
+  - its own AI system prompt & conversation behavior
+  - its own data extraction schema
+  - its own offer templates
+NO hardcoded business logic per industry.
+
+SCOPE (MVP):
+Input channels:
+1) Email inbox (Gmail API preferred)
+2) Website embedded Voice + Text Assistant (single <script> embed)
+
+Output:
+- Draft offer document (editable)
+- PDF sent after human approval
+
+NO WhatsApp in MVP.
+
+PRIMARY GOAL:
+From client request → validated draft offer in under 15 minutes,
+with mandatory human approval.
+
+KEY ARCHITECTURE PRINCIPLES (MANDATORY):
+- Multi-tenant & multi-domain by design
+- Domain-driven configuration, not code changes
+- Event-driven core with automation layer (n8n)
+- AI behavior controlled via editable prompts stored in DB
+- Knowledge Base = source of truth for AI behavior and calculations
+
+HIGH-LEVEL ARCHITECTURE:
+1) CORE PRODUCT (authoritative)
+   - API
+   - Database
+   - Workers
+   - Pricing & offer engine
+   - Audit & security
+
+2) AUTOMATION LAYER (n8n)
+   - Workflow orchestration
+   - Notifications, SLAs, follow-ups
+   - Integrations
+   - NEVER calculates prices
+
+3) AI LAYER (configurable per domain)
+   - Gemini API
+   - Speech-to-Text
+   - RAG over domain Knowledge Base
+   - Domain-specific prompts stored & versioned in DB
+
+MULTI-DOMAIN MODEL:
+Each tenant can have multiple “domains” (ex: pergole, consultanță juridică, servicii IT).
+
+Add explicit DOMAIN entity:
+- domain_id
+- domain_name
+- extraction_schema
+- ai_system_prompt
+- pricing_logic_type
+- active_templates
+- active_knowledge_base
+
+TECH STACK (pick defaults, be consistent):
+- Frontend dashboard: Next.js + Tailwind
+- Widget: /widget.js (vanilla JS or React Shadow DOM)
+- Backend: Node.js (NestJS recommended) OR Python FastAPI
+- DB: Postgres
+- Queue: Redis + BullMQ / Celery
+- Storage: S3-compatible (MinIO dev)
+- PDF: HTML → PDF (Playwright)
+- n8n: separate Docker service
+
+CORE DATA MODEL (simplified; ALL tables must include tenant_id + domain_id):
+
+tenants(id, name, settings_json)
+
+domains(
+  id,
+  tenant_id,
+  name,
+  description,
+  ai_system_prompt,
+  extraction_schema_json,
+  offer_requirements_json,
+  created_at
+)
+
+knowledge_documents(
+  id,
+  tenant_id,
+  domain_id,
+  type(enum: pricing, rules, faq, internal_process),
+  filename,
+  storage_url,
+  text_extracted,
+  version,
+  created_at
+)
+
+pricing_versions(
+  id,
+  tenant_id,
+  domain_id,
+  name,
+  is_active,
+  rules_json,
+  created_at
+)
+
+pricing_items(
+  id,
+  pricing_version_id,
+  sku,
+  name,
+  unit,
+  base_cost,
+  labor_cost,
+  markup_pct,
+  margin_pct,
+  metadata_json
+)
+
+quote_requests(
+  id,
+  tenant_id,
+  domain_id,
+  source(enum: email, widget),
+  status,
+  raw_text,
+  transcript_text,
+  extracted_json,
+  created_at
+)
+
+offers(
+  id,
+  tenant_id,
+  domain_id,
+  status,
+  pricing_version_id,
+  editable_html,
+  pdf_url,
+  created_at
+)
+
+templates(
+  id,
+  tenant_id,
+  domain_id,
+  name,
+  html,
+  placeholders_json
+)
+
+outbox_events(
+  id,
+  tenant_id,
+  domain_id,
+  event_type,
+  payload_json,
+  status,
+  created_at
+)
+
+AI & KNOWLEDGE BASE BEHAVIOR (CRITICAL):
+- AI NEVER has hardcoded knowledge.
+- AI must answer, extract, and calculate ONLY based on:
+  1) domain.ai_system_prompt
+  2) domain.extraction_schema_json
+  3) knowledge_documents (RAG)
+  4) active pricing version
+
+Allow updating:
+- AI system prompt
+- extraction schema
+- pricing rules
+- templates
+from the dashboard at any time WITHOUT redeploy.
+
+VOICE ASSISTANT LOGIC:
+- Voice → STT → text
+- Conversation stored as text
+- AI guided by domain prompt
+- AI asks ONLY questions allowed by domain configuration
+- Missing data detected by schema validator
+
+AI EXTRACTION:
+Each domain defines its own REQUIRED fields via extraction_schema_json.
+Validator checks:
+- missing_fields[]
+- readiness_for_offer = true/false
+
+If missing:
+→ auto-generate domain-specific formal email reply asking for missing info.
+
+OFFER GENERATION:
+- Deterministic calculation engine
+- Domain pricing logic selected via domain.pricing_logic_type
+- AI may EXPLAIN, but NEVER decide prices
+- AI can populate narrative sections (description, assumptions, scope)
+
+EMAIL INGESTION:
+- Gmail API OAuth
+- Thread mapping
+- Idempotent
+- Attachments saved & indexed
+
+WIDGET EMBED:
+- /widget.js
+- tenant_id + domain_id passed as attributes
+- Example:
+  <script src="https://app.domain.com/widget.js"
+          data-tenant="tende"
+          data-domain="pergole"></script>
+
+DASHBOARD (ADMIN/OPERATOR):
+- Domains manager
+  - create domain
+  - edit AI system prompt
+  - edit extraction schema
+- Knowledge Base manager
+  - upload documents
+  - activate versions
+- Cereri de ofertă
+- Oferte
+- Template-uri
+- Prețuri
+- Automatizări (n8n webhook config)
+
+AUTOMATION LAYER (n8n):
+Core emits events:
+- quote_request.created
+- quote_request.missing_details
+- offer.draft_generated
+- offer.approved
+- offer.sent
+
+n8n handles:
+- notifications
+- SLA timers
+- follow-ups
+- integrations
+n8n NEVER modifies prices or offers.
+
+SECURITY & SCALING:
+- Tenant isolation
+- Domain isolation
+- RBAC
+- Audit logs for:
+  - prompt changes
+  - pricing changes
+  - offer approvals
+- Horizontal scaling (stateless API, workers)
+
+DELIVERABLES:
+- Monorepo
+- Docker Compose (api, worker, web, postgres, redis, minio, n8n)
+- OpenAPI spec
+- Seed example with 2 domains (ex: pergole + consultanță)
+- Example domain prompts & schemas
+
+IMPLEMENTATION ORDER:
+1) Multi-tenant + domain model
+2) Knowledge base + prompt storage
+3) Email ingestion → request
+4) AI extraction + validation
+5) Pricing engine
+6) Offer editor + PDF
+7) Widget voice assistant
+8) Outbox + n8n integration
+
+Proceed to implement MVP with domain-agnostic architecture.
+Start with schema, docker setup, and one full vertical flow:
+email → quote request → draft offer → approval → PDF email.
