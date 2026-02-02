@@ -442,8 +442,18 @@ COMUNICARE CU CLIENȚII:
 
   // Create demo users for each domain
   const hashedPassword = await bcrypt.hash("demo123", 10);
+  const superAdminPassword = await bcrypt.hash("superadmin123", 10);
 
   await db.insert(users).values([
+    {
+      email: "superadmin@platform.ro",
+      passwordHash: superAdminPassword,
+      name: "Super Administrator",
+      role: "super_admin",
+      tenantId: tenant.id,
+      domainId: null,
+      isActive: true,
+    },
     {
       email: "admin@tende.ro",
       passwordHash: hashedPassword,
@@ -465,6 +475,7 @@ COMUNICARE CU CLIENȚII:
   ]);
 
   console.log("Created demo users:");
+  console.log("  - superadmin@platform.ro (parola: superadmin123) - Super Admin");
   console.log("  - admin@tende.ro (parola: demo123)");
   console.log("  - admin@avocat-bucuresti.ro (parola: demo123)");
   console.log("Seeding completed successfully!");

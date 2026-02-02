@@ -64,8 +64,18 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction) {
   if (!req.session?.userId) {
     return res.status(401).json({ error: "Autentificare necesară" });
   }
-  if (req.session.userRole !== "admin") {
+  if (req.session.userRole !== "admin" && req.session.userRole !== "super_admin") {
     return res.status(403).json({ error: "Acces interzis - doar administratori" });
+  }
+  next();
+}
+
+export function requireSuperAdmin(req: Request, res: Response, next: NextFunction) {
+  if (!req.session?.userId) {
+    return res.status(401).json({ error: "Autentificare necesară" });
+  }
+  if (req.session.userRole !== "super_admin") {
+    return res.status(403).json({ error: "Acces interzis - doar super-administratori" });
   }
   next();
 }

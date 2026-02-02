@@ -9,7 +9,7 @@ export const quoteSourceEnum = pgEnum("quote_source", ["email", "widget"]);
 export const quoteStatusEnum = pgEnum("quote_status", ["new", "processing", "missing_details", "ready", "offer_generated"]);
 export const offerStatusEnum = pgEnum("offer_status", ["draft", "pending_approval", "approved", "sent", "rejected"]);
 export const eventStatusEnum = pgEnum("event_status", ["pending", "processing", "sent", "failed"]);
-export const userRoleEnum = pgEnum("user_role", ["admin", "operator", "viewer"]);
+export const userRoleEnum = pgEnum("user_role", ["super_admin", "admin", "operator", "viewer"]);
 
 // Users table - domain owners and operators
 export const users = pgTable("users", {
