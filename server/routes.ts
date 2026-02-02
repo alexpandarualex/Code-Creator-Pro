@@ -176,12 +176,12 @@ export async function registerRoutes(
     try {
       const domains = await storage.getDomainsByTenant(tenantId);
       const users = await storage.getUsers(tenantId);
-      const quotes = await storage.getQuoteRequests(tenantId);
-      const offers = await storage.getOffers(tenantId);
+      const quotes = await storage.getQuoteRequestsByDomain(tenantId);
+      const offers = await storage.getOffersByDomain(tenantId);
       
       const totalRevenue = offers
-        .filter(o => o.status === "sent" || o.status === "approved")
-        .reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+        .filter((o: any) => o.status === "sent" || o.status === "approved")
+        .reduce((sum: number, o: any) => sum + (Number(o.totalAmount) || 0), 0);
       
       res.json({
         totalDomains: domains.length,
@@ -208,10 +208,29 @@ export async function registerRoutes(
     try {
       const { name, slug, companyName, description } = req.body;
       
+      if (!name || !slug) {
+        return res.status(400).json({ error: "Numele și slug-ul sunt obligatorii" });
+      }
+      
+      // Sanitize slug - remove protocol and trailing slashes
+      let cleanSlug = slug.trim()
+        .replace(/^https?:\/\//, '')
+        .replace(/^www\./, '')
+        .replace(/\/+$/, '')
+        .toLowerCase();
+      
+      // Check if slug already exists
+      const existingDomain = await storage.getDomainBySlug(cleanSlug);
+      if (existingDomain) {
+        return res.status(400).json({ error: "Acest slug există deja" });
+      }
+      
+      console.log("Creating domain with slug:", cleanSlug);
+      
       const domain = await storage.createDomain({
         tenantId,
         name,
-        slug,
+        slug: cleanSlug,
         companyName,
         description,
         aiSystemPrompt: `Ești un asistent AI pentru ${companyName || name}.`,
@@ -226,10 +245,12 @@ export async function registerRoutes(
         isActive: true,
       });
       
+      console.log("Domain created successfully:", domain.id);
       res.status(201).json(domain);
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error creating domain:", error);
-      res.status(500).json({ error: "Eroare la crearea domeniului" });
+      const message = error?.message || "Eroare la crearea domeniului";
+      res.status(500).json({ error: message });
     }
   });
 
