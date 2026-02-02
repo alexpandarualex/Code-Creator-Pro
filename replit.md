@@ -61,6 +61,9 @@ Preferred communication style: Simple, everyday language.
 ### AI Services
 - **Gemini API**: Accessed via Replit AI Integrations (`AI_INTEGRATIONS_GEMINI_API_KEY`, `AI_INTEGRATIONS_GEMINI_BASE_URL`)
 - **Models Used**: gemini-2.5-flash (fast), gemini-2.5-pro (advanced), gemini-2.5-flash-image (image generation)
+- **Gemini Live API**: For real-time bidirectional voice conversations (`GOOGLE_API_KEY`)
+  - WebSocket endpoint: `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent`
+  - Audio format: PCM 16-bit, 16kHz input, 24kHz output
 
 ### Database
 - **PostgreSQL**: Connection via `DATABASE_URL` environment variable
@@ -104,3 +107,4 @@ Preferred communication style: Simple, everyday language.
 - `GET /widget.js` - Embeddable widget JavaScript
 - `POST /api/widget/chat` - Widget chat API (CORS enabled)
 - `GET /api/widget/history/:sessionId` - Widget conversation history
+- `WS /ws/voice` - WebSocket endpoint for Gemini Live voice chat (params: domainId, sessionId)
