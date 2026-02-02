@@ -2,6 +2,9 @@ import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import session from "express-session";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
 import { storage } from "./storage";
 import { z } from "zod";
 import {
