@@ -276,10 +276,10 @@ function OfferDetailDialog({
               variant="outline"
               onClick={() => approveMutation.mutate()}
               disabled={approveMutation.isPending}
-              data-testid="button-approve-offer"
+              data-testid="button-submit-approval"
             >
               <ThumbsUp className="h-4 w-4 mr-2" />
-              Submit for Approval
+              Trimite pentru Aprobare
             </Button>
           )}
 
@@ -287,10 +287,10 @@ function OfferDetailDialog({
             <Button 
               onClick={() => approveMutation.mutate()}
               disabled={approveMutation.isPending}
-              data-testid="button-approve-offer"
+              data-testid="button-validate-offer"
             >
               <CheckCircle2 className="h-4 w-4 mr-2" />
-              Approve Offer
+              Validează Oferta
             </Button>
           )}
 
@@ -301,7 +301,7 @@ function OfferDetailDialog({
               data-testid="button-send-offer"
             >
               <Send className="h-4 w-4 mr-2" />
-              Send to Client
+              Trimite Oferta
             </Button>
           )}
         </DialogFooter>
@@ -342,9 +342,9 @@ export default function Offers() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Offers</h1>
+        <h1 className="text-2xl font-bold tracking-tight" data-testid="page-title">Oferte</h1>
         <p className="text-muted-foreground">
-          Manage and send quotes to clients
+          Gestionați și trimiteți ofertele către clienți
         </p>
       </div>
 
@@ -357,7 +357,7 @@ export default function Offers() {
               </div>
               <div>
                 <p className="text-2xl font-bold">{stats.total}</p>
-                <p className="text-xs text-muted-foreground">Total Offers</p>
+                <p className="text-xs text-muted-foreground">Total Oferte</p>
               </div>
             </div>
           </CardContent>
@@ -370,7 +370,7 @@ export default function Offers() {
               </div>
               <div>
                 <p className="text-2xl font-bold">{stats.pending}</p>
-                <p className="text-xs text-muted-foreground">Pending</p>
+                <p className="text-xs text-muted-foreground">În Așteptare</p>
               </div>
             </div>
           </CardContent>
@@ -383,7 +383,7 @@ export default function Offers() {
               </div>
               <div>
                 <p className="text-2xl font-bold">{stats.sent}</p>
-                <p className="text-xs text-muted-foreground">Sent</p>
+                <p className="text-xs text-muted-foreground">Trimise</p>
               </div>
             </div>
           </CardContent>
@@ -395,8 +395,8 @@ export default function Offers() {
                 <DollarSign className="h-5 w-5 text-primary" />
               </div>
               <div>
-                <p className="text-2xl font-bold">${stats.totalValue.toLocaleString()}</p>
-                <p className="text-xs text-muted-foreground">Total Value</p>
+                <p className="text-2xl font-bold">€{stats.totalValue.toLocaleString("ro-RO")}</p>
+                <p className="text-xs text-muted-foreground">Valoare Totală</p>
               </div>
             </div>
           </CardContent>
@@ -406,24 +406,24 @@ export default function Offers() {
       <div className="flex flex-wrap gap-4">
         <Select value={selectedStatus} onValueChange={setSelectedStatus}>
           <SelectTrigger className="w-48" data-testid="select-filter-status">
-            <SelectValue placeholder="Filter by status" />
+            <SelectValue placeholder="Filtrează după status" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Statuses</SelectItem>
-            <SelectItem value="draft">Draft</SelectItem>
-            <SelectItem value="pending_approval">Pending Approval</SelectItem>
-            <SelectItem value="approved">Approved</SelectItem>
-            <SelectItem value="sent">Sent</SelectItem>
-            <SelectItem value="rejected">Rejected</SelectItem>
+            <SelectItem value="all">Toate Statusurile</SelectItem>
+            <SelectItem value="draft">Ciornă</SelectItem>
+            <SelectItem value="pending_approval">Așteaptă Aprobare</SelectItem>
+            <SelectItem value="approved">Aprobată</SelectItem>
+            <SelectItem value="sent">Trimisă</SelectItem>
+            <SelectItem value="rejected">Respinsă</SelectItem>
           </SelectContent>
         </Select>
 
         <Select value={selectedDomain} onValueChange={setSelectedDomain}>
           <SelectTrigger className="w-48" data-testid="select-filter-domain">
-            <SelectValue placeholder="Filter by domain" />
+            <SelectValue placeholder="Filtrează după domeniu" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Domains</SelectItem>
+            <SelectItem value="all">Toate Domeniile</SelectItem>
             {domains.map((domain) => (
               <SelectItem key={domain.id} value={domain.id}>{domain.name}</SelectItem>
             ))}
@@ -452,9 +452,9 @@ export default function Offers() {
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">
             <FileCheck className="h-12 w-12 text-muted-foreground/50 mb-4" />
-            <h3 className="text-lg font-medium mb-2">No offers yet</h3>
+            <h3 className="text-lg font-medium mb-2" data-testid="empty-offers-title">Nicio ofertă încă</h3>
             <p className="text-sm text-muted-foreground text-center">
-              Offers will appear here when generated from quote requests.
+              Ofertele vor apărea aici când sunt generate din cereri.
             </p>
           </CardContent>
         </Card>

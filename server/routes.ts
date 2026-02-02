@@ -599,6 +599,24 @@ export async function registerRoutes(
         payloadJson: { quoteRequestId: request.id },
       });
       
+      // Send email notification to domain owner
+      try {
+        const domain = await storage.getDomain(request.domainId);
+        if (domain && domain.smtpHost && domain.smtpUser && domain.smtpPassword) {
+          await sendNewQuoteNotification(domain, {
+            clientName: request.clientName || undefined,
+            clientEmail: request.clientEmail || undefined,
+            clientPhone: request.clientPhone || undefined,
+            summary: request.rawText || request.transcriptText || "Cerere nouă primită",
+            quoteId: request.id,
+          });
+          console.log(`Email notification sent for new quote ${request.id} to domain ${domain.name}`);
+        }
+      } catch (emailError) {
+        console.error("Failed to send email notification:", emailError);
+        // Don't fail the request if email fails
+      }
+      
       res.status(201).json(request);
     } catch (error) {
       if (error instanceof z.ZodError) {
