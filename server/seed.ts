@@ -1,5 +1,6 @@
 import { db } from "./db";
-import { tenants, domains, pricingVersions, pricingItems, templates, knowledgeDocuments } from "@shared/schema";
+import { tenants, domains, pricingVersions, pricingItems, templates, knowledgeDocuments, users } from "@shared/schema";
+import bcrypt from "bcrypt";
 
 async function seed() {
   console.log("Seeding database...");
@@ -32,6 +33,9 @@ async function seed() {
   const [pergolaDomain] = await db.insert(domains).values({
     tenantId: tenant.id,
     name: "Pergole & Terase",
+    slug: "tende.ro",
+    companyName: "PergolaTrade SRL",
+    notificationEmail: "admin@tende.ro",
     description: "Servicii de construcție pergole, terase și copertine din aluminiu",
     aiSystemPrompt: `Ești un asistent AI specializat în vânzarea de pergole și terase din aluminiu pentru o companie din România.
 
@@ -74,6 +78,9 @@ REGULI IMPORTANTE:
   const [juridicDomain] = await db.insert(domains).values({
     tenantId: tenant.id,
     name: "Consultanță Juridică",
+    slug: "avocat-bucuresti.ro",
+    companyName: "Cabinet Avocat Popescu",
+    notificationEmail: "admin@avocat-bucuresti.ro",
     description: "Servicii de consultanță și asistență juridică pentru persoane fizice și juridice",
     aiSystemPrompt: `Ești un asistent AI pentru o firmă de avocatură din România. 
 
@@ -432,6 +439,34 @@ COMUNICARE CU CLIENȚII:
   ]);
 
   console.log("Created knowledge documents");
+
+  // Create demo users for each domain
+  const hashedPassword = await bcrypt.hash("demo123", 10);
+
+  await db.insert(users).values([
+    {
+      email: "admin@tende.ro",
+      passwordHash: hashedPassword,
+      name: "Administrator Pergole",
+      role: "admin",
+      tenantId: tenant.id,
+      domainId: pergolaDomain.id,
+      isActive: true,
+    },
+    {
+      email: "admin@avocat-bucuresti.ro",
+      passwordHash: hashedPassword,
+      name: "Avocat Principal",
+      role: "admin",
+      tenantId: tenant.id,
+      domainId: juridicDomain.id,
+      isActive: true,
+    },
+  ]);
+
+  console.log("Created demo users:");
+  console.log("  - admin@tende.ro (parola: demo123)");
+  console.log("  - admin@avocat-bucuresti.ro (parola: demo123)");
   console.log("Seeding completed successfully!");
 }
 

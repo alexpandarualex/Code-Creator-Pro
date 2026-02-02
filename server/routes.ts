@@ -1,6 +1,7 @@
 import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
+import session from "express-session";
 import { storage } from "./storage";
 import { z } from "zod";
 import {
@@ -18,6 +19,7 @@ import {
 import { aiService } from "./ai-service";
 import { pricingEngine } from "./pricing-engine";
 import { templateEngine } from "./template-engine";
+import { authService, requireAuth } from "./auth";
 
 async function ensureDemoTenant(): Promise<string> {
   const tenants = await storage.getTenants();
@@ -37,6 +39,111 @@ export async function registerRoutes(
   app: Express
 ): Promise<Server> {
   const tenantId = await ensureDemoTenant();
+
+  // Session configuration
+  app.use(
+    session({
+      secret: process.env.SESSION_SECRET || "voicecrm-secret-key-2024",
+      resave: false,
+      saveUninitialized: false,
+      cookie: {
+        secure: process.env.NODE_ENV === "production",
+        httpOnly: true,
+        maxAge: 24 * 60 * 60 * 1000, // 24 hours
+      },
+    })
+  );
+
+  // ========== AUTHENTICATION ==========
+  app.post("/api/auth/login", async (req: Request, res: Response) => {
+    try {
+      const { email, password } = req.body;
+      
+      if (!email || !password) {
+        return res.status(400).json({ error: "Email și parola sunt obligatorii" });
+      }
+
+      const user = await authService.authenticateUser(email, password);
+      if (!user) {
+        return res.status(401).json({ error: "Email sau parolă incorecte" });
+      }
+
+      // Get domain info
+      const domain = user.domainId ? await storage.getDomain(user.domainId) : null;
+
+      // Set session
+      req.session.userId = user.id;
+      req.session.domainId = user.domainId || "";
+      req.session.tenantId = user.tenantId || "";
+      req.session.userRole = user.role;
+      req.session.userEmail = user.email;
+      req.session.userName = user.name || "";
+
+      res.json({
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          role: user.role,
+          domainId: user.domainId,
+          tenantId: user.tenantId,
+        },
+        domain: domain ? {
+          id: domain.id,
+          name: domain.name,
+          slug: domain.slug,
+          companyName: domain.companyName,
+        } : null,
+      });
+    } catch (error) {
+      console.error("Login error:", error);
+      res.status(500).json({ error: "Eroare la autentificare" });
+    }
+  });
+
+  app.post("/api/auth/logout", (req: Request, res: Response) => {
+    req.session.destroy((err) => {
+      if (err) {
+        return res.status(500).json({ error: "Eroare la deconectare" });
+      }
+      res.json({ message: "Deconectat cu succes" });
+    });
+  });
+
+  app.get("/api/auth/me", async (req: Request, res: Response) => {
+    if (!req.session?.userId) {
+      return res.status(401).json({ error: "Neautentificat" });
+    }
+
+    try {
+      const user = await storage.getUser(req.session.userId);
+      if (!user) {
+        return res.status(401).json({ error: "Utilizator negăsit" });
+      }
+
+      const domain = user.domainId ? await storage.getDomain(user.domainId) : null;
+
+      res.json({
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          role: user.role,
+          domainId: user.domainId,
+          tenantId: user.tenantId,
+        },
+        domain: domain ? {
+          id: domain.id,
+          name: domain.name,
+          slug: domain.slug,
+          companyName: domain.companyName,
+          primaryColor: domain.primaryColor,
+        } : null,
+      });
+    } catch (error) {
+      res.status(500).json({ error: "Eroare la verificare sesiune" });
+    }
+  });
 
   // ========== TENANTS ==========
   app.get("/api/tenants", async (req: Request, res: Response) => {

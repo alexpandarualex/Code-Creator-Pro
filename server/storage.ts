@@ -46,8 +46,11 @@ import {
 export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
+  getUserByEmail(email: string): Promise<User | undefined>;
+  getUsersByDomain(domainId: string): Promise<User[]>;
   createUser(user: InsertUser): Promise<User>;
+  updateUser(id: string, data: Partial<InsertUser>): Promise<User | undefined>;
+  updateUserLastLogin(id: string): Promise<void>;
 
   // Tenants
   getTenant(id: string): Promise<Tenant | undefined>;
@@ -57,6 +60,7 @@ export interface IStorage {
 
   // Domains
   getDomain(id: string): Promise<Domain | undefined>;
+  getDomainBySlug(slug: string): Promise<Domain | undefined>;
   getDomainsByTenant(tenantId: string): Promise<Domain[]>;
   createDomain(domain: InsertDomain): Promise<Domain>;
   updateDomain(id: string, data: Partial<InsertDomain>): Promise<Domain | undefined>;
@@ -131,14 +135,27 @@ export class DatabaseStorage implements IStorage {
     return user;
   }
 
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    const [user] = await db.select().from(users).where(eq(users.username, username));
+  async getUserByEmail(email: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.email, email));
     return user;
+  }
+
+  async getUsersByDomain(domainId: string): Promise<User[]> {
+    return db.select().from(users).where(eq(users.domainId, domainId));
   }
 
   async createUser(user: InsertUser): Promise<User> {
     const [created] = await db.insert(users).values(user).returning();
     return created;
+  }
+
+  async updateUser(id: string, data: Partial<InsertUser>): Promise<User | undefined> {
+    const [updated] = await db.update(users).set(data).where(eq(users.id, id)).returning();
+    return updated;
+  }
+
+  async updateUserLastLogin(id: string): Promise<void> {
+    await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, id));
   }
 
   // Tenants
@@ -164,6 +181,11 @@ export class DatabaseStorage implements IStorage {
   // Domains
   async getDomain(id: string): Promise<Domain | undefined> {
     const [domain] = await db.select().from(domains).where(eq(domains.id, id));
+    return domain;
+  }
+
+  async getDomainBySlug(slug: string): Promise<Domain | undefined> {
+    const [domain] = await db.select().from(domains).where(eq(domains.slug, slug));
     return domain;
   }
 

@@ -11,14 +11,17 @@ export const offerStatusEnum = pgEnum("offer_status", ["draft", "pending_approva
 export const eventStatusEnum = pgEnum("event_status", ["pending", "processing", "sent", "failed"]);
 export const userRoleEnum = pgEnum("user_role", ["admin", "operator", "viewer"]);
 
-// Users table
+// Users table - domain owners and operators
 export const users = pgTable("users", {
   id: varchar("id", { length: 36 }).primaryKey().default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  password: text("password").notNull(),
-  email: text("email"),
+  email: text("email").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  name: text("name"),
   role: userRoleEnum("role").default("operator").notNull(),
-  tenantId: varchar("tenant_id", { length: 36 }),
+  tenantId: varchar("tenant_id", { length: 36 }).references(() => tenants.id, { onDelete: "cascade" }),
+  domainId: varchar("domain_id", { length: 36 }).references(() => domains.id, { onDelete: "cascade" }),
+  isActive: boolean("is_active").default(true).notNull(),
+  lastLoginAt: timestamp("last_login_at"),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
@@ -31,11 +34,12 @@ export const tenants = pgTable("tenants", {
   updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
-// Domains table - each tenant can have multiple domains (e.g., pergole, consultanta juridica)
+// Domains table - each tenant can have multiple domains (e.g., tende.ro, avocat-bucuresti.ro)
 export const domains = pgTable("domains", {
   id: varchar("id", { length: 36 }).primaryKey().default(sql`gen_random_uuid()`),
   tenantId: varchar("tenant_id", { length: 36 }).notNull().references(() => tenants.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
+  slug: text("slug").notNull().unique(), // e.g., "tende.ro", "avocat-bucuresti.ro"
   description: text("description"),
   aiSystemPrompt: text("ai_system_prompt").notNull(),
   extractionSchemaJson: jsonb("extraction_schema_json").notNull().$type<{
@@ -50,6 +54,17 @@ export const domains = pgTable("domains", {
   offerRequirementsJson: jsonb("offer_requirements_json").default({}).$type<Record<string, unknown>>(),
   pricingLogicType: text("pricing_logic_type").default("standard"),
   isActive: boolean("is_active").default(true).notNull(),
+  // SMTP Configuration for email notifications
+  smtpHost: text("smtp_host"),
+  smtpPort: integer("smtp_port").default(587),
+  smtpUser: text("smtp_user"),
+  smtpPassword: text("smtp_password"),
+  smtpSecure: boolean("smtp_secure").default(false),
+  notificationEmail: text("notification_email"),
+  // Branding
+  companyName: text("company_name"),
+  companyLogo: text("company_logo"),
+  primaryColor: text("primary_color").default("#3b82f6"),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
   updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
@@ -212,8 +227,14 @@ export const tenantsRelations = relations(tenants, ({ many }) => ({
   users: many(users),
 }));
 
+export const usersRelations = relations(users, ({ one }) => ({
+  tenant: one(tenants, { fields: [users.tenantId], references: [tenants.id] }),
+  domain: one(domains, { fields: [users.domainId], references: [domains.id] }),
+}));
+
 export const domainsRelations = relations(domains, ({ one, many }) => ({
   tenant: one(tenants, { fields: [domains.tenantId], references: [tenants.id] }),
+  users: many(users),
   knowledgeDocuments: many(knowledgeDocuments),
   pricingVersions: many(pricingVersions),
   quoteRequests: many(quoteRequests),
@@ -242,7 +263,7 @@ export const offersRelations = relations(offers, ({ one }) => ({
 }));
 
 // Insert Schemas
-export const insertUserSchema = createInsertSchema(users).omit({ id: true, createdAt: true });
+export const insertUserSchema = createInsertSchema(users).omit({ id: true, createdAt: true, lastLoginAt: true });
 export const insertTenantSchema = createInsertSchema(tenants).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertDomainSchema = createInsertSchema(domains).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertKnowledgeDocumentSchema = createInsertSchema(knowledgeDocuments).omit({ id: true, createdAt: true });
