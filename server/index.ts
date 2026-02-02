@@ -8,6 +8,26 @@ import { widgetScript } from "./widget-content";
 const app = express();
 const httpServer = createServer(app);
 
+// Startup log for production debugging
+console.log(`[STARTUP] VoiceCRM server starting...`);
+console.log(`[STARTUP] NODE_ENV: ${process.env.NODE_ENV}`);
+console.log(`[STARTUP] PORT: ${process.env.PORT || 5000}`);
+
+// Health check endpoint - MUST be first for Replit autoscale
+app.get("/health", (_req, res) => {
+  res.status(200).json({ status: "ok", timestamp: new Date().toISOString() });
+});
+
+// Root diagnostic for production debugging
+app.get("/_debug", (_req, res) => {
+  res.json({
+    env: process.env.NODE_ENV,
+    port: process.env.PORT,
+    uptime: process.uptime(),
+    timestamp: new Date().toISOString()
+  });
+});
+
 declare module "http" {
   interface IncomingMessage {
     rawBody: unknown;
