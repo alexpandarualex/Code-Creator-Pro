@@ -3,9 +3,12 @@ import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import session from "express-session";
 import cors from "cors";
+import multer from "multer";
 import { storage } from "./storage";
 import { widgetScript } from "./widget-content";
 import { z } from "zod";
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 import {
   insertTenantSchema,
   insertDomainSchema,
@@ -1359,10 +1362,9 @@ export async function registerRoutes(
   });
 
   // Widget voice endpoint
-  app.post("/api/widget/voice", async (req: Request, res: Response) => {
-    
+  app.post("/api/widget/voice", upload.single("audio"), async (req: Request, res: Response) => {
     try {
-      const { domainId, transcript } = req.body;
+      const domainId = req.body.domainId;
       
       if (!domainId) {
         return res.status(400).json({ error: "domainId is required" });
@@ -1373,11 +1375,42 @@ export async function registerRoutes(
         return res.status(404).json({ error: "Domain not found" });
       }
 
-      // For now, voice transcription would need speech-to-text service
-      // Return a helpful message directing to text chat
+      const audioFile = req.file;
+      if (!audioFile) {
+        return res.status(400).json({ error: "No audio file provided" });
+      }
+
+      console.log("[Voice] Processing audio:", audioFile.mimetype, audioFile.size, "bytes");
+
+      // Transcribe audio using AI
+      let transcript: string;
+      try {
+        transcript = await aiService.transcribeAudio(audioFile.buffer, audioFile.mimetype);
+        console.log("[Voice] Transcription:", transcript);
+      } catch (transcribeError) {
+        console.error("[Voice] Transcription failed:", transcribeError);
+        return res.json({
+          transcript: "",
+          response: "Ne pare rău, nu am putut înțelege mesajul vocal. Vă rugăm să încercați din nou sau să folosiți chat-ul text."
+        });
+      }
+
+      // Get knowledge context and generate AI response
+      const knowledgeDocs = await storage.getKnowledgeDocumentsByDomain(domain.tenantId, domain.id);
+      const knowledgeContext = knowledgeDocs
+        .filter(d => d.isActive && d.textExtracted)
+        .map(d => `[${d.type}] ${d.textExtracted}`)
+        .join("\n\n");
+
+      const aiResponse = await aiService.chat(
+        transcript,
+        domain.aiSystemPrompt || "Ești un asistent virtual prietenos care ajută clienții.",
+        knowledgeContext
+      );
+
       res.json({ 
-        transcript: transcript || "",
-        response: "Funcția vocală este în curs de implementare. Vă rugăm să utilizați chat-ul text pentru moment." 
+        transcript,
+        response: aiResponse
       });
     } catch (error) {
       console.error("Widget voice error:", error);

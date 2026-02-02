@@ -107,6 +107,44 @@ ${message}`;
     }
   }
 
+  async transcribeAudio(audioBuffer: Buffer, mimeType: string): Promise<string> {
+    try {
+      const base64Audio = audioBuffer.toString("base64");
+      
+      const response = await gemini.chat.completions.create({
+        model: "gemini-2.5-flash",
+        max_tokens: 1024,
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: "Transcribe this audio message to text. Return ONLY the transcription, nothing else. If the audio is unclear or empty, return 'UNCLEAR_AUDIO'.",
+              },
+              {
+                type: "input_audio",
+                input_audio: {
+                  data: base64Audio,
+                  format: mimeType.includes("webm") ? "webm" : "wav",
+                },
+              } as any,
+            ],
+          },
+        ],
+      });
+
+      const transcription = response.choices[0]?.message?.content?.trim() || "";
+      if (transcription === "UNCLEAR_AUDIO" || !transcription) {
+        throw new Error("Audio unclear or empty");
+      }
+      return transcription;
+    } catch (error) {
+      console.error("AI transcription error:", error);
+      throw error;
+    }
+  }
+
   async generateMissingFieldsEmail(
     missingFields: string[],
     clientName: string,
