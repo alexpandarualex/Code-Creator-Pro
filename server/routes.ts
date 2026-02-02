@@ -2,8 +2,6 @@ import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import session from "express-session";
-import path from "path";
-import { fileURLToPath } from "url";
 import { storage } from "./storage";
 import { z } from "zod";
 import {
@@ -1308,16 +1306,7 @@ export async function registerRoutes(
   });
 
   // ========== WIDGET ENDPOINTS ==========
-  
-  // Serve widget.js
-  app.get("/widget.js", (_req: Request, res: Response) => {
-    const __filename = fileURLToPath(import.meta.url);
-    const __dirname = path.dirname(__filename);
-    const widgetPath = path.resolve(__dirname, "widget.js");
-    res.setHeader("Content-Type", "application/javascript");
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.sendFile(widgetPath);
-  });
+  // Note: widget.js is served from client/public/ by Vite (dev) and dist/ (prod)
 
   // Widget chat endpoint (CORS enabled for external sites)
   app.options("/api/widget/chat", (req: Request, res: Response) => {
