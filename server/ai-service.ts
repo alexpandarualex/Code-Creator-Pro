@@ -1,5 +1,9 @@
-const GEMINI_BASE_URL = process.env.AI_INTEGRATIONS_GEMINI_BASE_URL || "";
-const GEMINI_API_KEY = process.env.AI_INTEGRATIONS_GEMINI_API_KEY || "";
+import OpenAI from "openai";
+
+const openai = new OpenAI({
+  apiKey: process.env.AI_INTEGRATIONS_GEMINI_API_KEY,
+  baseURL: process.env.AI_INTEGRATIONS_GEMINI_BASE_URL,
+});
 
 interface ExtractionSchema {
   requiredFields: Array<{
@@ -16,79 +20,7 @@ interface ExtractionResult {
   missingFields: string[];
 }
 
-interface GeminiResponse {
-  candidates?: Array<{
-    content?: {
-      parts?: Array<{ text?: string }>;
-    };
-  }>;
-}
-
 class AIService {
-  private async callGemini(prompt: string, model: string = "gemini-2.5-flash"): Promise<string> {
-    const url = `${GEMINI_BASE_URL}/v1beta/models/${model}:generateContent`;
-    
-    console.log("[AI] Calling Gemini:", url);
-    
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${GEMINI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          maxOutputTokens: 2048,
-        },
-      }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error("[AI] Gemini error:", response.status, errorText);
-      throw new Error(`Gemini API error: ${response.status}`);
-    }
-
-    const data = await response.json() as GeminiResponse;
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    return text;
-  }
-
-  private async callGeminiWithAudio(audioBase64: string, mimeType: string, prompt: string): Promise<string> {
-    const url = `${GEMINI_BASE_URL}/v1beta/models/gemini-2.5-flash:generateContent`;
-    
-    console.log("[AI] Calling Gemini with audio:", url);
-    
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${GEMINI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        contents: [{
-          parts: [
-            { inlineData: { mimeType, data: audioBase64 } },
-            { text: prompt }
-          ]
-        }],
-        generationConfig: {
-          maxOutputTokens: 1024,
-        },
-      }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error("[AI] Gemini audio error:", response.status, errorText);
-      throw new Error(`Gemini API error: ${response.status}`);
-    }
-
-    const data = await response.json() as GeminiResponse;
-    return data.candidates?.[0]?.content?.parts?.[0]?.text || "";
-  }
-
   async extractQuoteData(
     text: string,
     systemPrompt: string,
@@ -119,8 +51,13 @@ INSTRUCTIONS:
 Return ONLY valid JSON, no additional text.`;
 
     try {
-      const content = await this.callGemini(prompt);
-      
+      const response = await openai.chat.completions.create({
+        model: "gemini-2.5-flash",
+        messages: [{ role: "user", content: prompt }],
+        max_tokens: 2048,
+      });
+
+      const content = response.choices[0]?.message?.content || "";
       const jsonMatch = content.match(/\{[\s\S]*\}/);
       if (!jsonMatch) {
         throw new Error("No JSON found in response");
@@ -145,18 +82,25 @@ Return ONLY valid JSON, no additional text.`;
     systemPrompt: string,
     knowledgeContext: string
   ): Promise<string> {
-    const prompt = `${systemPrompt}
+    try {
+      const response = await openai.chat.completions.create({
+        model: "gemini-2.5-flash",
+        messages: [
+          {
+            role: "system",
+            content: `${systemPrompt}
 
 KNOWLEDGE BASE CONTEXT:
 ${knowledgeContext || "No additional context available."}
 
-You are a helpful assistant that helps customers with their inquiries. Be friendly, professional, and helpful. Answer questions based on the knowledge base context provided. If you don't have enough information, guide the customer to provide more details about their needs. Respond in Romanian language.
+You are a helpful assistant that helps customers with their inquiries. Be friendly, professional, and helpful. Answer questions based on the knowledge base context provided. If you don't have enough information, guide the customer to provide more details about their needs. Respond in Romanian language.`
+          },
+          { role: "user", content: message }
+        ],
+        max_tokens: 1024,
+      });
 
-USER MESSAGE:
-${message}`;
-
-    try {
-      return await this.callGemini(prompt);
+      return response.choices[0]?.message?.content || "Îmi pare rău, nu am putut procesa cererea.";
     } catch (error) {
       console.error("AI chat error:", error);
       return "Îmi pare rău, dar am o problemă cu procesarea cererii tale. Te rog să încerci din nou sau să ne contactezi direct.";
@@ -166,14 +110,37 @@ ${message}`;
   async transcribeAudio(audioBuffer: Buffer, mimeType: string): Promise<string> {
     try {
       const base64Audio = audioBuffer.toString("base64");
-      const prompt = "Transcrie acest mesaj audio în text. Returnează DOAR transcrierea, nimic altceva. Dacă audio-ul nu este clar sau este gol, returnează 'AUDIO_NECLAR'.";
+      const dataUrl = `data:${mimeType || "audio/webm"};base64,${base64Audio}`;
       
-      const transcription = await this.callGeminiWithAudio(base64Audio, mimeType || "audio/webm", prompt);
+      console.log("[AI] Transcribing audio, size:", audioBuffer.length, "bytes, mime:", mimeType);
       
-      if (transcription.trim() === "AUDIO_NECLAR" || !transcription.trim()) {
+      const response = await openai.chat.completions.create({
+        model: "gemini-2.5-flash",
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "image_url",
+                image_url: { url: dataUrl }
+              },
+              {
+                type: "text",
+                text: "Transcrie acest mesaj audio în text. Returnează DOAR transcrierea, nimic altceva. Dacă audio-ul nu este clar sau este gol, returnează 'AUDIO_NECLAR'."
+              }
+            ]
+          }
+        ],
+        max_tokens: 1024,
+      });
+
+      const transcription = response.choices[0]?.message?.content?.trim() || "";
+      console.log("[AI] Transcription result:", transcription);
+      
+      if (transcription === "AUDIO_NECLAR" || !transcription) {
         throw new Error("Audio unclear or empty");
       }
-      return transcription.trim();
+      return transcription;
     } catch (error) {
       console.error("AI transcription error:", error);
       throw error;
@@ -185,7 +152,13 @@ ${message}`;
     clientName: string,
     systemPrompt: string
   ): Promise<string> {
-    const prompt = `${systemPrompt}
+    try {
+      const response = await openai.chat.completions.create({
+        model: "gemini-2.5-flash",
+        messages: [
+          {
+            role: "user",
+            content: `${systemPrompt}
 
 Generate a friendly, professional email to request the following missing information from the customer:
 Customer Name: ${clientName}
@@ -197,10 +170,13 @@ The email should:
 3. Explain why this information is necessary for an accurate quote
 4. Thank the customer for their interest
 
-Return ONLY the email body text, no subject line.`;
+Return ONLY the email body text, no subject line.`
+          }
+        ],
+        max_tokens: 1024,
+      });
 
-    try {
-      return await this.callGemini(prompt);
+      return response.choices[0]?.message?.content || `Dear ${clientName},\n\nThank you for your interest. To provide you with an accurate quote, we need the following additional information:\n\n${missingFields.map(f => `- ${f}`).join("\n")}\n\nPlease reply to this email with these details.\n\nBest regards`;
     } catch (error) {
       console.error("AI email generation error:", error);
       return `Dear ${clientName},\n\nThank you for your interest. To provide you with an accurate quote, we need the following additional information:\n\n${missingFields.map(f => `- ${f}`).join("\n")}\n\nPlease reply to this email with these details.\n\nBest regards`;
