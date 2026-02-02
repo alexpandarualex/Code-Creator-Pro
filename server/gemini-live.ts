@@ -1,6 +1,6 @@
 import WebSocket from "ws";
 
-const GEMINI_LIVE_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.BaiClient/StreamBidiGenerateContent";
+const GEMINI_LIVE_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
 interface GeminiLiveSession {
   ws: WebSocket;
@@ -106,9 +106,10 @@ export function createGeminiLiveProxy(clientWs: WebSocket, sessionId: string, sy
     }
   });
 
-  geminiWs.on("error", (error) => {
-    console.error("[GeminiLive] WebSocket error:", error);
-    clientWs.send(JSON.stringify({ type: "error", message: "Connection error" }));
+  geminiWs.on("error", (error: Error) => {
+    console.error("[GeminiLive] WebSocket error:", error.message);
+    console.error("[GeminiLive] Full error:", JSON.stringify(error, Object.getOwnPropertyNames(error)));
+    clientWs.send(JSON.stringify({ type: "error", message: `Connection error: ${error.message}` }));
     cleanupSession(sessionId);
   });
 
