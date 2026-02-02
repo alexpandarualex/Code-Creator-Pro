@@ -1,16 +1,1075 @@
-import type { Express } from "express";
+import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
+import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
+import { z } from "zod";
+import {
+  insertTenantSchema,
+  insertDomainSchema,
+  insertKnowledgeDocumentSchema,
+  insertPricingVersionSchema,
+  insertPricingItemSchema,
+  insertQuoteRequestSchema,
+  insertOfferSchema,
+  insertTemplateSchema,
+  insertOutboxEventSchema,
+  insertMessageSchema,
+} from "@shared/schema";
+import { aiService } from "./ai-service";
+import { pricingEngine } from "./pricing-engine";
+import { templateEngine } from "./template-engine";
+
+async function ensureDemoTenant(): Promise<string> {
+  const tenants = await storage.getTenants();
+  if (tenants.length > 0) {
+    return tenants[0].id;
+  }
+  
+  const tenant = await storage.createTenant({
+    name: "Demo Company",
+    settingsJson: { defaultCurrency: "EUR" },
+  });
+  return tenant.id;
+}
 
 export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
-  // put application routes here
-  // prefix all routes with /api
+  const tenantId = await ensureDemoTenant();
 
-  // use storage to perform CRUD operations on the storage interface
-  // e.g. storage.insertUser(user) or storage.getUserByUsername(username)
+  // ========== TENANTS ==========
+  app.get("/api/tenants", async (req: Request, res: Response) => {
+    try {
+      const tenants = await storage.getTenants();
+      res.json(tenants);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch tenants" });
+    }
+  });
+
+  app.get("/api/tenants/:id", async (req: Request, res: Response) => {
+    try {
+      const tenant = await storage.getTenant(req.params.id);
+      if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+      res.json(tenant);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch tenant" });
+    }
+  });
+
+  // ========== DOMAINS ==========
+  app.get("/api/domains", async (req: Request, res: Response) => {
+    try {
+      const domains = await storage.getDomainsByTenant(tenantId);
+      res.json(domains);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch domains" });
+    }
+  });
+
+  app.get("/api/domains/:id", async (req: Request, res: Response) => {
+    try {
+      const domain = await storage.getDomain(req.params.id);
+      if (!domain) return res.status(404).json({ error: "Domain not found" });
+      if (domain.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      res.json(domain);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch domain" });
+    }
+  });
+
+  app.post("/api/domains", async (req: Request, res: Response) => {
+    try {
+      const data = insertDomainSchema.parse({ ...req.body, tenantId });
+      const domain = await storage.createDomain(data);
+      await storage.createOutboxEvent({
+        tenantId,
+        domainId: domain.id,
+        eventType: "domain.created",
+        payloadJson: { domainId: domain.id, name: domain.name },
+      });
+      res.status(201).json(domain);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create domain" });
+    }
+  });
+
+  app.patch("/api/domains/:id", async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getDomain(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Domain not found" });
+      if (existing.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      const oldValue = { ...existing };
+      const domain = await storage.updateDomain(req.params.id, req.body);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: domain!.id,
+        action: "update",
+        entityType: "domain",
+        entityId: domain!.id,
+        oldValue,
+        newValue: domain,
+      });
+      
+      res.json(domain);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update domain" });
+    }
+  });
+
+  app.delete("/api/domains/:id", async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getDomain(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Domain not found" });
+      if (existing.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      await storage.deleteDomain(req.params.id);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: req.params.id,
+        action: "delete",
+        entityType: "domain",
+        entityId: req.params.id,
+        oldValue: existing,
+      });
+      
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete domain" });
+    }
+  });
+
+  // ========== KNOWLEDGE DOCUMENTS ==========
+  app.get("/api/knowledge-documents", async (req: Request, res: Response) => {
+    try {
+      const domainId = req.query.domainId as string;
+      if (!domainId) return res.status(400).json({ error: "domainId required" });
+      const docs = await storage.getKnowledgeDocumentsByDomain(tenantId, domainId);
+      res.json(docs);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch documents" });
+    }
+  });
+
+  app.post("/api/knowledge-documents", async (req: Request, res: Response) => {
+    try {
+      const data = insertKnowledgeDocumentSchema.parse({ ...req.body, tenantId });
+      const doc = await storage.createKnowledgeDocument(data);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: doc.domainId,
+        action: "create",
+        entityType: "knowledge_document",
+        entityId: doc.id,
+        newValue: { filename: doc.filename, type: doc.type },
+      });
+      
+      await storage.createOutboxEvent({
+        tenantId,
+        domainId: doc.domainId,
+        eventType: "knowledge_document.created",
+        payloadJson: { documentId: doc.id, filename: doc.filename },
+      });
+      
+      res.status(201).json(doc);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create document" });
+    }
+  });
+
+  app.patch("/api/knowledge-documents/:id", async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getKnowledgeDocument(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Document not found" });
+      if (existing.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      const doc = await storage.updateKnowledgeDocument(req.params.id, req.body);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: doc!.domainId,
+        action: "update",
+        entityType: "knowledge_document",
+        entityId: doc!.id,
+        oldValue: existing,
+        newValue: doc,
+      });
+      
+      res.json(doc);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update document" });
+    }
+  });
+
+  app.delete("/api/knowledge-documents/:id", async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getKnowledgeDocument(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Document not found" });
+      if (existing.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      await storage.deleteKnowledgeDocument(req.params.id);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: existing.domainId,
+        action: "delete",
+        entityType: "knowledge_document",
+        entityId: req.params.id,
+        oldValue: existing,
+      });
+      
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete document" });
+    }
+  });
+
+  // ========== PRICING VERSIONS ==========
+  app.get("/api/pricing-versions", async (req: Request, res: Response) => {
+    try {
+      const domainId = req.query.domainId as string;
+      if (!domainId) return res.status(400).json({ error: "domainId required" });
+      const versions = await storage.getPricingVersionsByDomain(tenantId, domainId);
+      res.json(versions);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch pricing versions" });
+    }
+  });
+
+  app.post("/api/pricing-versions", async (req: Request, res: Response) => {
+    try {
+      const data = insertPricingVersionSchema.parse({ ...req.body, tenantId });
+      const version = await storage.createPricingVersion(data);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: version.domainId,
+        action: "create",
+        entityType: "pricing_version",
+        entityId: version.id,
+        newValue: { name: version.name, isActive: version.isActive },
+      });
+      
+      await storage.createOutboxEvent({
+        tenantId,
+        domainId: version.domainId,
+        eventType: "pricing_version.created",
+        payloadJson: { versionId: version.id, name: version.name },
+      });
+      
+      res.status(201).json(version);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create pricing version" });
+    }
+  });
+
+  app.patch("/api/pricing-versions/:id", async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getPricingVersion(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Version not found" });
+      if (existing.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      const version = await storage.updatePricingVersion(req.params.id, req.body);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: version!.domainId,
+        action: "update",
+        entityType: "pricing_version",
+        entityId: version!.id,
+        oldValue: existing,
+        newValue: version,
+      });
+      
+      res.json(version);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update pricing version" });
+    }
+  });
+
+  app.delete("/api/pricing-versions/:id", async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getPricingVersion(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Version not found" });
+      if (existing.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      await storage.deletePricingVersion(req.params.id);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: existing.domainId,
+        action: "delete",
+        entityType: "pricing_version",
+        entityId: req.params.id,
+        oldValue: existing,
+      });
+      
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete pricing version" });
+    }
+  });
+
+  // ========== PRICING ITEMS ==========
+  app.get("/api/pricing-items", async (req: Request, res: Response) => {
+    try {
+      const versionId = req.query.versionId as string;
+      if (!versionId) return res.status(400).json({ error: "versionId required" });
+      
+      const version = await storage.getPricingVersion(versionId);
+      if (!version) return res.status(404).json({ error: "Pricing version not found" });
+      if (version.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      const items = await storage.getPricingItemsByVersion(versionId);
+      res.json(items);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch pricing items" });
+    }
+  });
+
+  app.post("/api/pricing-items", async (req: Request, res: Response) => {
+    try {
+      const data = insertPricingItemSchema.parse(req.body);
+      
+      const version = await storage.getPricingVersion(data.pricingVersionId);
+      if (!version) return res.status(404).json({ error: "Pricing version not found" });
+      if (version.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      const item = await storage.createPricingItem(data);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: version.domainId,
+        action: "create",
+        entityType: "pricing_item",
+        entityId: item.id,
+        newValue: { category: item.category, code: item.code },
+      });
+      
+      res.status(201).json(item);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create pricing item" });
+    }
+  });
+
+  app.patch("/api/pricing-items/:id", async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getPricingItem(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Item not found" });
+      
+      const version = await storage.getPricingVersion(existing.pricingVersionId);
+      if (!version || version.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      const item = await storage.updatePricingItem(req.params.id, req.body);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: version.domainId,
+        action: "update",
+        entityType: "pricing_item",
+        entityId: item!.id,
+        oldValue: existing,
+        newValue: item,
+      });
+      
+      res.json(item);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update pricing item" });
+    }
+  });
+
+  app.delete("/api/pricing-items/:id", async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getPricingItem(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Item not found" });
+      
+      const version = await storage.getPricingVersion(existing.pricingVersionId);
+      if (!version || version.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      await storage.deletePricingItem(req.params.id);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: version.domainId,
+        action: "delete",
+        entityType: "pricing_item",
+        entityId: req.params.id,
+        oldValue: existing,
+      });
+      
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete pricing item" });
+    }
+  });
+
+  // ========== QUOTE REQUESTS ==========
+  app.get("/api/quote-requests", async (req: Request, res: Response) => {
+    try {
+      const domainId = req.query.domainId as string | undefined;
+      const requests = await storage.getQuoteRequestsByDomain(tenantId, domainId);
+      res.json(requests);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch quote requests" });
+    }
+  });
+
+  app.get("/api/quote-requests/:id", async (req: Request, res: Response) => {
+    try {
+      const request = await storage.getQuoteRequest(req.params.id);
+      if (!request) return res.status(404).json({ error: "Quote request not found" });
+      if (request.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      res.json(request);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch quote request" });
+    }
+  });
+
+  app.post("/api/quote-requests", async (req: Request, res: Response) => {
+    try {
+      const data = insertQuoteRequestSchema.parse({ ...req.body, tenantId });
+      const request = await storage.createQuoteRequest(data);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: request.domainId,
+        action: "create",
+        entityType: "quote_request",
+        entityId: request.id,
+        newValue: { source: request.source, status: request.status },
+      });
+      
+      await storage.createOutboxEvent({
+        tenantId,
+        domainId: request.domainId,
+        eventType: "quote.created",
+        payloadJson: { quoteRequestId: request.id },
+      });
+      
+      res.status(201).json(request);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create quote request" });
+    }
+  });
+
+  app.patch("/api/quote-requests/:id", async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getQuoteRequest(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Quote request not found" });
+      if (existing.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      const request = await storage.updateQuoteRequest(req.params.id, req.body);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: request!.domainId,
+        action: "update",
+        entityType: "quote_request",
+        entityId: request!.id,
+        oldValue: { status: existing.status },
+        newValue: { status: request!.status },
+      });
+      
+      res.json(request);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update quote request" });
+    }
+  });
+
+  app.post("/api/quote-requests/:id/process", async (req: Request, res: Response) => {
+    try {
+      const quoteRequest = await storage.getQuoteRequest(req.params.id);
+      if (!quoteRequest) return res.status(404).json({ error: "Quote request not found" });
+      if (quoteRequest.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      const domain = await storage.getDomain(quoteRequest.domainId);
+      if (!domain) return res.status(404).json({ error: "Domain not found" });
+
+      const knowledgeDocs = await storage.getKnowledgeDocumentsByDomain(tenantId, domain.id);
+      const knowledgeContext = knowledgeDocs
+        .filter(d => d.isActive && d.textExtracted)
+        .map(d => `[${d.type}] ${d.textExtracted}`)
+        .join("\n\n");
+
+      const textToProcess = quoteRequest.transcriptText || quoteRequest.rawText || "";
+      const extractionResult = await aiService.extractQuoteData(
+        textToProcess,
+        domain.aiSystemPrompt,
+        domain.extractionSchemaJson || { requiredFields: [] },
+        knowledgeContext
+      );
+
+      const newStatus = extractionResult.missingFields.length > 0 ? "missing_details" : "ready";
+      
+      await storage.updateQuoteRequest(req.params.id, {
+        extractedJson: extractionResult.extractedData,
+        missingFields: extractionResult.missingFields,
+        status: newStatus,
+        readinessForOffer: extractionResult.missingFields.length === 0,
+      });
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: domain.id,
+        action: "process",
+        entityType: "quote_request",
+        entityId: quoteRequest.id,
+        oldValue: { status: quoteRequest.status },
+        newValue: { status: newStatus, missingFields: extractionResult.missingFields },
+      });
+
+      if (extractionResult.missingFields.length > 0) {
+        await storage.createOutboxEvent({
+          tenantId,
+          domainId: domain.id,
+          eventType: "quote.missing_details",
+          payloadJson: { 
+            quoteRequestId: quoteRequest.id, 
+            missingFields: extractionResult.missingFields 
+          },
+        });
+      }
+
+      const updated = await storage.getQuoteRequest(req.params.id);
+      res.json(updated);
+    } catch (error) {
+      console.error("Error processing quote:", error);
+      res.status(500).json({ error: "Failed to process quote request" });
+    }
+  });
+
+  app.post("/api/quote-requests/:id/generate-offer", async (req: Request, res: Response) => {
+    try {
+      const quoteRequest = await storage.getQuoteRequest(req.params.id);
+      if (!quoteRequest) return res.status(404).json({ error: "Quote request not found" });
+      if (quoteRequest.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+
+      const domain = await storage.getDomain(quoteRequest.domainId);
+      if (!domain) return res.status(404).json({ error: "Domain not found" });
+
+      const pricingVersion = await storage.getActivePricingVersion(tenantId, domain.id);
+      if (!pricingVersion) return res.status(400).json({ error: "No active pricing version" });
+
+      const pricingItems = await storage.getPricingItemsByVersion(pricingVersion.id);
+      const extractedData = quoteRequest.extractedJson || {};
+      
+      const { lineItems, totalAmount } = pricingEngine.calculatePrice(extractedData, pricingItems, pricingVersion.rulesJson);
+
+      const template = await storage.getDefaultTemplate(tenantId, domain.id);
+      const offerHtml = templateEngine.render(template?.html || "", {
+        clientName: quoteRequest.clientName || "Valued Customer",
+        clientEmail: quoteRequest.clientEmail || "",
+        lineItems,
+        totalAmount: totalAmount.toFixed(2),
+        validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString(),
+        companyName: "Demo Company",
+        ...extractedData,
+      });
+
+      const offer = await storage.createOffer({
+        tenantId,
+        domainId: domain.id,
+        quoteRequestId: quoteRequest.id,
+        pricingVersionId: pricingVersion.id,
+        status: "pending_approval",
+        editableHtml: offerHtml,
+        totalAmount: totalAmount.toFixed(2),
+        lineItemsJson: lineItems,
+        clientEmail: quoteRequest.clientEmail,
+        clientName: quoteRequest.clientName,
+        validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      });
+
+      await storage.updateQuoteRequest(req.params.id, { status: "offer_generated" });
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: domain.id,
+        action: "generate_offer",
+        entityType: "quote_request",
+        entityId: quoteRequest.id,
+        oldValue: { status: quoteRequest.status },
+        newValue: { status: "offer_generated", offerId: offer.id },
+      });
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: domain.id,
+        action: "create",
+        entityType: "offer",
+        entityId: offer.id,
+        newValue: { status: offer.status, totalAmount: offer.totalAmount },
+      });
+
+      await storage.createOutboxEvent({
+        tenantId,
+        domainId: domain.id,
+        eventType: "offer.pending_approval",
+        payloadJson: { offerId: offer.id, quoteRequestId: quoteRequest.id },
+      });
+
+      res.status(201).json(offer);
+    } catch (error) {
+      console.error("Error generating offer:", error);
+      res.status(500).json({ error: "Failed to generate offer" });
+    }
+  });
+
+  // ========== OFFERS ==========
+  app.get("/api/offers", async (req: Request, res: Response) => {
+    try {
+      const domainId = req.query.domainId as string | undefined;
+      const offers = await storage.getOffersByDomain(tenantId, domainId);
+      res.json(offers);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch offers" });
+    }
+  });
+
+  app.get("/api/offers/:id", async (req: Request, res: Response) => {
+    try {
+      const offer = await storage.getOffer(req.params.id);
+      if (!offer) return res.status(404).json({ error: "Offer not found" });
+      if (offer.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      res.json(offer);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch offer" });
+    }
+  });
+
+  app.post("/api/offers", async (req: Request, res: Response) => {
+    try {
+      const data = insertOfferSchema.parse({ ...req.body, tenantId });
+      const offer = await storage.createOffer(data);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: offer.domainId,
+        action: "create",
+        entityType: "offer",
+        entityId: offer.id,
+        newValue: { status: offer.status, totalAmount: offer.totalAmount },
+      });
+      
+      res.status(201).json(offer);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create offer" });
+    }
+  });
+
+  app.patch("/api/offers/:id", async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getOffer(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Offer not found" });
+      if (existing.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      const offer = await storage.updateOffer(req.params.id, req.body);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: offer!.domainId,
+        action: "update",
+        entityType: "offer",
+        entityId: offer!.id,
+        oldValue: { status: existing.status },
+        newValue: { status: offer!.status },
+      });
+      
+      res.json(offer);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update offer" });
+    }
+  });
+
+  app.post("/api/offers/:id/approve", async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getOffer(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Offer not found" });
+      if (existing.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      const offer = await storage.updateOffer(req.params.id, {
+        status: "approved",
+        approvedAt: new Date(),
+        approvedBy: "operator",
+      });
+
+      await storage.createOutboxEvent({
+        tenantId,
+        domainId: offer.domainId,
+        eventType: "offer.approved",
+        payloadJson: { offerId: offer.id },
+      });
+
+      await storage.createAuditLog({
+        tenantId,
+        domainId: offer.domainId,
+        action: "approve",
+        entityType: "offer",
+        entityId: offer.id,
+        newValue: { status: "approved" },
+      });
+
+      res.json(offer);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to approve offer" });
+    }
+  });
+
+  app.post("/api/offers/:id/reject", async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getOffer(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Offer not found" });
+      if (existing.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      const offer = await storage.updateOffer(req.params.id, {
+        status: "rejected",
+      });
+
+      await storage.createAuditLog({
+        tenantId,
+        domainId: offer!.domainId,
+        action: "reject",
+        entityType: "offer",
+        entityId: offer!.id,
+        newValue: { status: "rejected" },
+      });
+
+      res.json(offer);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to reject offer" });
+    }
+  });
+
+  app.post("/api/offers/:id/send", async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getOffer(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Offer not found" });
+      if (existing.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      const offer = await storage.updateOffer(req.params.id, {
+        status: "sent",
+        sentAt: new Date(),
+      });
+
+      await storage.createOutboxEvent({
+        tenantId,
+        domainId: offer!.domainId,
+        eventType: "offer.sent",
+        payloadJson: { offerId: offer!.id, clientEmail: offer!.clientEmail },
+      });
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: offer!.domainId,
+        action: "send",
+        entityType: "offer",
+        entityId: offer!.id,
+        newValue: { status: "sent" },
+      });
+
+      res.json(offer);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to send offer" });
+    }
+  });
+
+  // ========== TEMPLATES ==========
+  app.get("/api/templates", async (req: Request, res: Response) => {
+    try {
+      const domainId = req.query.domainId as string;
+      if (!domainId) return res.status(400).json({ error: "domainId required" });
+      const templates = await storage.getTemplatesByDomain(tenantId, domainId);
+      res.json(templates);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch templates" });
+    }
+  });
+
+  app.post("/api/templates", async (req: Request, res: Response) => {
+    try {
+      const data = insertTemplateSchema.parse({ ...req.body, tenantId });
+      const template = await storage.createTemplate(data);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: template.domainId,
+        action: "create",
+        entityType: "template",
+        entityId: template.id,
+        newValue: { name: template.name, type: template.type },
+      });
+      
+      res.status(201).json(template);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create template" });
+    }
+  });
+
+  app.patch("/api/templates/:id", async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getTemplate(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Template not found" });
+      if (existing.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      const template = await storage.updateTemplate(req.params.id, req.body);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: template!.domainId,
+        action: "update",
+        entityType: "template",
+        entityId: template!.id,
+        oldValue: existing,
+        newValue: template,
+      });
+      
+      res.json(template);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update template" });
+    }
+  });
+
+  app.delete("/api/templates/:id", async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getTemplate(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Template not found" });
+      if (existing.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      await storage.deleteTemplate(req.params.id);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: existing.domainId,
+        action: "delete",
+        entityType: "template",
+        entityId: req.params.id,
+        oldValue: existing,
+      });
+      
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete template" });
+    }
+  });
+
+  // ========== OUTBOX EVENTS ==========
+  app.get("/api/outbox-events", async (req: Request, res: Response) => {
+    try {
+      const events = await storage.getOutboxEvents(tenantId);
+      res.json(events);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch outbox events" });
+    }
+  });
+
+  // ========== AUDIT LOGS ==========
+  app.get("/api/audit-logs", async (req: Request, res: Response) => {
+    try {
+      const logs = await storage.getAuditLogs(tenantId);
+      res.json(logs);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch audit logs" });
+    }
+  });
+
+  // ========== DASHBOARD STATS ==========
+  app.get("/api/dashboard/stats", async (req: Request, res: Response) => {
+    try {
+      const [quotes, offers, domains] = await Promise.all([
+        storage.getQuoteRequestsByDomain(tenantId),
+        storage.getOffersByDomain(tenantId),
+        storage.getDomainsByTenant(tenantId),
+      ]);
+
+      const pendingOffers = offers.filter(o => o.status === "pending_approval").length;
+      const newQuotes = quotes.filter(q => q.status === "new").length;
+      const approvedOffers = offers.filter(o => o.status === "approved" || o.status === "sent");
+      const totalRevenue = approvedOffers.reduce((sum, o) => sum + parseFloat(o.totalAmount || "0"), 0);
+
+      res.json({
+        totalQuotes: quotes.length,
+        newQuotes,
+        pendingOffers,
+        approvedOffers: approvedOffers.length,
+        totalRevenue,
+        activeDomains: domains.filter(d => d.isActive).length,
+      });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch dashboard stats" });
+    }
+  });
+
+  // ========== WIDGET CHAT ENDPOINT ==========
+  app.post("/api/widget/chat", async (req: Request, res: Response) => {
+    try {
+      const { domainId, message, sessionId } = req.body;
+      
+      const domain = await storage.getDomain(domainId);
+      if (!domain) return res.status(404).json({ error: "Domain not found" });
+      if (domain.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+
+      const knowledgeDocs = await storage.getKnowledgeDocumentsByDomain(tenantId, domainId);
+      const knowledgeContext = knowledgeDocs
+        .filter(d => d.isActive && d.textExtracted)
+        .map(d => `[${d.type}] ${d.textExtracted}`)
+        .join("\n\n");
+
+      const response = await aiService.chat(
+        message,
+        domain.aiSystemPrompt,
+        knowledgeContext
+      );
+
+      res.json({ response, sessionId });
+    } catch (error) {
+      console.error("Chat error:", error);
+      res.status(500).json({ error: "Failed to process chat message" });
+    }
+  });
+
+  app.post("/api/widget/submit-quote", async (req: Request, res: Response) => {
+    try {
+      const { domainId, transcriptText, clientName, clientEmail, clientPhone } = req.body;
+      
+      const domain = await storage.getDomain(domainId);
+      if (!domain) return res.status(404).json({ error: "Domain not found" });
+      if (domain.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+
+      const quoteRequest = await storage.createQuoteRequest({
+        tenantId,
+        domainId,
+        source: "widget",
+        status: "new",
+        transcriptText,
+        clientName,
+        clientEmail,
+        clientPhone,
+      });
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId,
+        action: "create",
+        entityType: "quote_request",
+        entityId: quoteRequest.id,
+        newValue: { source: "widget", clientName, clientEmail },
+      });
+
+      await storage.createOutboxEvent({
+        tenantId,
+        domainId,
+        eventType: "quote.created",
+        payloadJson: { quoteRequestId: quoteRequest.id, source: "widget" },
+      });
+
+      res.status(201).json({ success: true, quoteRequestId: quoteRequest.id });
+    } catch (error) {
+      console.error("Submit quote error:", error);
+      res.status(500).json({ error: "Failed to submit quote request" });
+    }
+  });
+
+  // ========== CONVERSATIONS ==========
+  app.get("/api/conversations", async (req: Request, res: Response) => {
+    try {
+      const domainId = req.query.domainId as string;
+      if (!domainId) return res.status(400).json({ error: "domainId required" });
+      const convs = await storage.getConversationsByDomain(tenantId, domainId);
+      res.json(convs);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch conversations" });
+    }
+  });
+
+  app.get("/api/conversations/:id/messages", async (req: Request, res: Response) => {
+    try {
+      const conversation = await storage.getConversation(parseInt(req.params.id));
+      if (!conversation) return res.status(404).json({ error: "Conversation not found" });
+      if (conversation.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      const messages = await storage.getMessagesByConversation(parseInt(req.params.id));
+      res.json(messages);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch messages" });
+    }
+  });
+
+  // ========== WEBSOCKET FOR REAL-TIME ==========
+  const wss = new WebSocketServer({ server: httpServer, path: "/ws" });
+
+  wss.on("connection", (ws: WebSocket, req) => {
+    const url = new URL(req.url || "", `http://${req.headers.host}`);
+    const domainId = url.searchParams.get("domainId");
+    const sessionId = url.searchParams.get("sessionId") || crypto.randomUUID();
+
+    ws.on("message", async (data) => {
+      try {
+        const message = JSON.parse(data.toString());
+        
+        if (message.type === "chat") {
+          const domain = await storage.getDomain(domainId || "");
+          if (!domain) {
+            ws.send(JSON.stringify({ type: "error", error: "Domain not found" }));
+            return;
+          }
+          
+          if (domain.tenantId !== tenantId) {
+            ws.send(JSON.stringify({ type: "error", error: "Access denied" }));
+            return;
+          }
+
+          const knowledgeDocs = await storage.getKnowledgeDocumentsByDomain(tenantId, domain.id);
+          const knowledgeContext = knowledgeDocs
+            .filter(d => d.isActive && d.textExtracted)
+            .map(d => `[${d.type}] ${d.textExtracted}`)
+            .join("\n\n");
+
+          const response = await aiService.chat(
+            message.content,
+            domain.aiSystemPrompt,
+            knowledgeContext
+          );
+
+          ws.send(JSON.stringify({ 
+            type: "chat_response", 
+            content: response,
+            sessionId 
+          }));
+        }
+      } catch (error) {
+        console.error("WebSocket error:", error);
+        ws.send(JSON.stringify({ type: "error", error: "Failed to process message" }));
+      }
+    });
+
+    ws.send(JSON.stringify({ type: "connected", sessionId }));
+  });
 
   return httpServer;
 }
