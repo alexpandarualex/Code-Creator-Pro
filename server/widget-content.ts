@@ -450,11 +450,24 @@ export const widgetScript = `(function() {
     sendBtn.disabled = false;
   }
 
-  function getVoiceWsUrl() {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsBase = baseUrl.replace('https://', '').replace('http://', '');
-    const sessionId = 'voice-' + Math.random().toString(36).substring(2, 15);
-    return protocol + '//' + wsBase + '/ws/voice?domainId=' + domainId + '&sessionId=' + sessionId;
+  let voiceConfig = null;
+  
+  async function getVoiceConfig() {
+    if (voiceConfig) return voiceConfig;
+    
+    try {
+      const response = await fetch(baseUrl + '/api/widget/voice-config?domainId=' + domainId);
+      if (!response.ok) throw new Error('Failed to get voice config');
+      voiceConfig = await response.json();
+      return voiceConfig;
+    } catch (err) {
+      console.error('[VoiceCRM] Failed to get voice config:', err);
+      return null;
+    }
+  }
+  
+  function getGeminiLiveUrl(apiKey) {
+    return 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=' + apiKey;
   }
 
   function playAudioChunk(base64Data) {
@@ -510,8 +523,16 @@ export const widgetScript = `(function() {
 
     setVoiceStatus('Se conectează...');
 
-    const wsUrl = getVoiceWsUrl();
-    console.log('[VoiceCRM] Connecting to WebSocket:', wsUrl);
+    // Get config from server (includes API key and system prompt)
+    const config = await getVoiceConfig();
+    if (!config || !config.apiKey) {
+      console.error('[VoiceCRM] Failed to get voice config');
+      setVoiceStatus('Eroare: configurare lipsă');
+      return;
+    }
+
+    const wsUrl = getGeminiLiveUrl(config.apiKey);
+    console.log('[VoiceCRM] Connecting directly to Gemini Live API');
     
     try {
       voiceWs = new WebSocket(wsUrl);
@@ -522,71 +543,97 @@ export const widgetScript = `(function() {
     }
 
     voiceWs.onopen = function() {
-      console.log('[VoiceCRM] WebSocket connected successfully');
+      console.log('[VoiceCRM] Connected to Gemini Live API, sending setup...');
+      
+      // Send setup message to Gemini
+      const setupMessage = {
+        setup: {
+          model: config.model,
+          generationConfig: {
+            responseModalities: ['AUDIO', 'TEXT'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName: config.voiceName || 'Orus'
+                }
+              }
+            }
+          },
+          systemInstruction: {
+            parts: [{ text: config.systemPrompt }]
+          }
+        }
+      };
+      
+      voiceWs.send(JSON.stringify(setupMessage));
     };
 
     voiceWs.onmessage = function(event) {
       try {
         const message = JSON.parse(event.data);
+        console.log('[VoiceCRM] Received:', Object.keys(message));
 
-        switch (message.type) {
-          case 'connected':
-            console.log('[VoiceCRM] Session connected');
-            break;
-          case 'ready':
-            console.log('[VoiceCRM] Gemini ready');
-            isVoiceConnected = true;
-            updateVoiceButton();
-            setVoiceStatus('Conectat - Vorbiți acum');
-            startMicrophoneCapture();
-            break;
-          case 'audio':
-            if (message.data) {
-              playAudioChunk(message.data);
-            }
-            break;
-          case 'transcript':
-            if (message.role === 'assistant' && message.text) {
-              // Update or create assistant message
-              let lastBotMsg = messagesContainer.querySelector('.voicecrm-message.bot:last-child');
-              if (lastBotMsg && lastBotMsg.dataset.streaming === 'true') {
-                lastBotMsg.textContent += message.text;
-              } else {
-                const newMsg = addMessage(message.text, false);
-                newMsg.dataset.streaming = 'true';
+        // Handle setup complete
+        if (message.setupComplete) {
+          console.log('[VoiceCRM] Gemini setup complete');
+          isVoiceConnected = true;
+          updateVoiceButton();
+          setVoiceStatus('Conectat - Vorbiți acum');
+          startMicrophoneCapture();
+          return;
+        }
+
+        // Handle server content (audio/text responses)
+        if (message.serverContent) {
+          const content = message.serverContent;
+          
+          if (content.modelTurn && content.modelTurn.parts) {
+            for (const part of content.modelTurn.parts) {
+              // Handle audio response
+              if (part.inlineData && part.inlineData.data) {
+                playAudioChunk(part.inlineData.data);
+              }
+              // Handle text response
+              if (part.text) {
+                let lastBotMsg = messagesContainer.querySelector('.voicecrm-message.bot:last-child');
+                if (lastBotMsg && lastBotMsg.dataset.streaming === 'true') {
+                  lastBotMsg.textContent += part.text;
+                } else {
+                  const newMsg = addMessage(part.text, false);
+                  newMsg.dataset.streaming = 'true';
+                }
               }
             }
-            break;
-          case 'turnComplete':
+          }
+          
+          if (content.turnComplete) {
             const streamingMsg = messagesContainer.querySelector('.voicecrm-message.bot[data-streaming="true"]');
             if (streamingMsg) {
               streamingMsg.dataset.streaming = 'false';
               conversationHistory.push({ role: 'assistant', content: streamingMsg.textContent });
             }
-            break;
-          case 'error':
-            console.error('[VoiceCRM] Error:', message.message);
-            setVoiceStatus('Eroare: ' + message.message);
-            disconnectVoice();
-            break;
-          case 'closed':
-            isVoiceConnected = false;
-            updateVoiceButton();
-            setVoiceStatus('');
-            break;
+          }
         }
+
+        // Handle errors
+        if (message.error) {
+          console.error('[VoiceCRM] Gemini error:', message.error);
+          setVoiceStatus('Eroare: ' + (message.error.message || 'Unknown error'));
+          disconnectVoice();
+        }
+
       } catch (error) {
         console.error('[VoiceCRM] Parse error:', error);
       }
     };
 
     voiceWs.onerror = function(error) {
-      console.error('[VoiceCRM] WebSocket error:', error, 'URL was:', wsUrl);
-      setVoiceStatus('Eroare conexiune - verificați consola');
+      console.error('[VoiceCRM] WebSocket error:', error);
+      setVoiceStatus('Eroare conexiune Gemini');
     };
 
-    voiceWs.onclose = function() {
-      console.log('[VoiceCRM] WebSocket closed');
+    voiceWs.onclose = function(event) {
+      console.log('[VoiceCRM] WebSocket closed, code:', event.code);
       isVoiceConnected = false;
       isRecording = false;
       updateVoiceButton();
@@ -629,9 +676,14 @@ export const widgetScript = `(function() {
         }
         const base64 = btoa(binary);
 
+        // Send audio in Gemini Live API format
         voiceWs.send(JSON.stringify({
-          type: 'audio',
-          data: base64,
+          realtimeInput: {
+            mediaChunks: [{
+              mimeType: 'audio/pcm;rate=16000',
+              data: base64
+            }]
+          }
         }));
       };
 

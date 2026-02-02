@@ -1371,6 +1371,50 @@ export async function registerRoutes(
     }
   });
 
+  // Widget voice config endpoint - returns Gemini Live API config for direct browser connection
+  app.get("/api/widget/voice-config", async (req: Request, res: Response) => {
+    try {
+      const domainId = req.query.domainId as string;
+      
+      if (!domainId) {
+        return res.status(400).json({ error: "domainId is required" });
+      }
+
+      const domain = await storage.getDomain(domainId);
+      if (!domain) {
+        return res.status(404).json({ error: "Domain not found" });
+      }
+
+      const knowledgeDocs = await storage.getKnowledgeDocumentsByDomain(domain.tenantId, domainId);
+      const knowledgeContext = knowledgeDocs
+        .filter(d => d.isActive && d.textExtracted)
+        .map(d => `[${d.type}] ${d.textExtracted}`)
+        .join("\n\n");
+
+      const systemPrompt = `${domain.aiSystemPrompt || "Ești un asistent vocal pentru servicii. Ajuți clienții cu informații și cereri de ofertă."}
+
+CONTEXT DIN BAZA DE CUNOȘTINȚE:
+${knowledgeContext || "Nu există informații suplimentare disponibile."}
+
+INSTRUCȚIUNI:
+- Răspunzi DOAR în limba română
+- Fii prietenos și profesionist
+- Oferă informații clare și concise
+- Dacă nu știi ceva, îndrumă clientul să contacteze compania direct`;
+
+      // Return API key and config for direct Gemini Live connection
+      res.json({
+        apiKey: process.env.GOOGLE_API_KEY,
+        model: "models/gemini-2.5-flash-preview-native-audio-dialog",
+        systemPrompt,
+        voiceName: "Orus"
+      });
+    } catch (error) {
+      console.error("Voice config error:", error);
+      res.status(500).json({ error: "Failed to get voice config" });
+    }
+  });
+
   // Widget voice endpoint
   app.post("/api/widget/voice", upload.single("audio"), async (req: Request, res: Response) => {
     try {
