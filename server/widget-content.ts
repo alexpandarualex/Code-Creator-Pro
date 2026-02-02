@@ -510,10 +510,19 @@ export const widgetScript = `(function() {
 
     setVoiceStatus('Se conectează...');
 
-    voiceWs = new WebSocket(getVoiceWsUrl());
+    const wsUrl = getVoiceWsUrl();
+    console.log('[VoiceCRM] Connecting to WebSocket:', wsUrl);
+    
+    try {
+      voiceWs = new WebSocket(wsUrl);
+    } catch (err) {
+      console.error('[VoiceCRM] Failed to create WebSocket:', err);
+      setVoiceStatus('Eroare conexiune');
+      return;
+    }
 
     voiceWs.onopen = function() {
-      console.log('[VoiceCRM] WebSocket connected');
+      console.log('[VoiceCRM] WebSocket connected successfully');
     };
 
     voiceWs.onmessage = function(event) {
@@ -572,9 +581,8 @@ export const widgetScript = `(function() {
     };
 
     voiceWs.onerror = function(error) {
-      console.error('[VoiceCRM] WebSocket error:', error);
-      setVoiceStatus('Eroare de conexiune');
-      disconnectVoice();
+      console.error('[VoiceCRM] WebSocket error:', error, 'URL was:', wsUrl);
+      setVoiceStatus('Eroare conexiune - verificați consola');
     };
 
     voiceWs.onclose = function() {

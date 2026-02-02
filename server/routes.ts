@@ -1482,12 +1482,18 @@ export async function registerRoutes(
   // ========== WEBSOCKET FOR GEMINI LIVE VOICE ==========
   const voiceWss = new WebSocketServer({ server: httpServer, path: "/ws/voice" });
 
+  console.log("[Voice] WebSocket server initialized on /ws/voice");
+  
   voiceWss.on("connection", async (ws: WebSocket, req) => {
+    console.log("[Voice] ========== NEW CONNECTION ==========");
+    console.log("[Voice] URL:", req.url);
+    console.log("[Voice] Headers:", JSON.stringify(req.headers));
+    
     const url = new URL(req.url || "", `http://${req.headers.host}`);
     const domainId = url.searchParams.get("domainId");
     const sessionId = url.searchParams.get("sessionId") || crypto.randomUUID();
 
-    console.log("[Voice] New connection, domainId:", domainId, "sessionId:", sessionId);
+    console.log("[Voice] Parsed domainId:", domainId, "sessionId:", sessionId);
 
     if (!domainId) {
       ws.send(JSON.stringify({ type: "error", message: "domainId required" }));
