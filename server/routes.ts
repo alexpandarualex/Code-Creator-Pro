@@ -41,16 +41,23 @@ export async function registerRoutes(
 ): Promise<Server> {
   const tenantId = await ensureDemoTenant();
 
+  // Trust proxy for production (Replit uses reverse proxy)
+  if (process.env.NODE_ENV === "production") {
+    app.set("trust proxy", 1);
+  }
+
   // Session configuration
   app.use(
     session({
       secret: process.env.SESSION_SECRET || "voicecrm-secret-key-2024",
       resave: false,
       saveUninitialized: false,
+      proxy: process.env.NODE_ENV === "production",
       cookie: {
         secure: process.env.NODE_ENV === "production",
         httpOnly: true,
         maxAge: 24 * 60 * 60 * 1000, // 24 hours
+        sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
       },
     })
   );
