@@ -82,3 +82,25 @@ Preferred communication style: Simple, everyday language.
 - `AI_INTEGRATIONS_GEMINI_API_KEY`: Gemini API key from Replit
 - `AI_INTEGRATIONS_GEMINI_BASE_URL`: Gemini base URL from Replit
 - `SESSION_SECRET`: Session encryption key (optional, has default)
+
+## Production Deployment
+
+- **Production URL**: `https://code-creator-pro.replit.app`
+- **Deployment Type**: Reserved VM (not Autoscale - Autoscale had issues with routing)
+- **Widget Embed Script**:
+```html
+<script>
+  window.VoiceCRMConfig = {
+    domainId: "YOUR_DOMAIN_ID",
+    position: "bottom-right",
+    primaryColor: "#6366f1"
+  };
+</script>
+<script src="https://code-creator-pro.replit.app/widget.js"></script>
+```
+
+### API Endpoints
+- `GET /health` - Health check endpoint
+- `GET /widget.js` - Embeddable widget JavaScript
+- `POST /api/widget/chat` - Widget chat API (CORS enabled)
+- `GET /api/widget/history/:sessionId` - Widget conversation history
