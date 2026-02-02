@@ -1,9 +1,6 @@
-import OpenAI from "openai";
+import { GoogleGenerativeAI } from "@google/generative-ai";
 
-const gemini = new OpenAI({
-  apiKey: process.env.AI_INTEGRATIONS_GEMINI_API_KEY || "dummy-key",
-  baseURL: process.env.AI_INTEGRATIONS_GEMINI_BASE_URL,
-});
+const genAI = new GoogleGenerativeAI(process.env.AI_INTEGRATIONS_GEMINI_API_KEY || "dummy-key");
 
 interface ExtractionSchema {
   requiredFields: Array<{
@@ -21,6 +18,13 @@ interface ExtractionResult {
 }
 
 class AIService {
+  private getModel(modelName: string = "gemini-2.5-flash") {
+    return genAI.getGenerativeModel(
+      { model: modelName },
+      { baseUrl: process.env.AI_INTEGRATIONS_GEMINI_BASE_URL }
+    );
+  }
+
   async extractQuoteData(
     text: string,
     systemPrompt: string,
@@ -51,23 +55,19 @@ INSTRUCTIONS:
 Return ONLY valid JSON, no additional text.`;
 
     try {
-      const response = await gemini.chat.completions.create({
-        model: "gemini-2.5-flash",
-        max_tokens: 2048,
-        messages: [{ role: "user", content: prompt }],
-      });
-
-      const content = response.choices[0]?.message?.content || "";
+      const model = this.getModel();
+      const result = await model.generateContent(prompt);
+      const content = result.response.text();
       
       const jsonMatch = content.match(/\{[\s\S]*\}/);
       if (!jsonMatch) {
         throw new Error("No JSON found in response");
       }
 
-      const result = JSON.parse(jsonMatch[0]) as ExtractionResult;
+      const parsed = JSON.parse(jsonMatch[0]) as ExtractionResult;
       return {
-        extractedData: result.extractedData || {},
-        missingFields: result.missingFields || [],
+        extractedData: parsed.extractedData || {},
+        missingFields: parsed.missingFields || [],
       };
     } catch (error) {
       console.error("AI extraction error:", error);
@@ -94,48 +94,32 @@ USER MESSAGE:
 ${message}`;
 
     try {
-      const response = await gemini.chat.completions.create({
-        model: "gemini-2.5-flash",
-        max_tokens: 1024,
-        messages: [{ role: "user", content: prompt }],
-      });
-
-      return response.choices[0]?.message?.content || "I apologize, but I'm having trouble processing your request right now.";
+      const model = this.getModel();
+      const result = await model.generateContent(prompt);
+      return result.response.text() || "Îmi pare rău, dar am o problemă cu procesarea cererii tale. Te rog să încerci din nou.";
     } catch (error) {
       console.error("AI chat error:", error);
-      return "I apologize, but I'm having trouble processing your request right now. Please try again or contact us directly.";
+      return "Îmi pare rău, dar am o problemă cu procesarea cererii tale. Te rog să încerci din nou sau să ne contactezi direct.";
     }
   }
 
   async transcribeAudio(audioBuffer: Buffer, mimeType: string): Promise<string> {
     try {
       const base64Audio = audioBuffer.toString("base64");
+      const model = this.getModel();
       
-      const response = await gemini.chat.completions.create({
-        model: "gemini-2.5-flash",
-        max_tokens: 1024,
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "text",
-                text: "Transcribe this audio message to text. Return ONLY the transcription, nothing else. If the audio is unclear or empty, return 'UNCLEAR_AUDIO'.",
-              },
-              {
-                type: "input_audio",
-                input_audio: {
-                  data: base64Audio,
-                  format: mimeType.includes("webm") ? "webm" : "wav",
-                },
-              } as any,
-            ],
+      const result = await model.generateContent([
+        {
+          inlineData: {
+            mimeType: mimeType || "audio/webm",
+            data: base64Audio,
           },
-        ],
-      });
+        },
+        { text: "Transcrie acest mesaj audio în text. Returnează DOAR transcrierea, nimic altceva. Dacă audio-ul nu este clar sau este gol, returnează 'AUDIO_NECLAR'." },
+      ]);
 
-      const transcription = response.choices[0]?.message?.content?.trim() || "";
-      if (transcription === "UNCLEAR_AUDIO" || !transcription) {
+      const transcription = result.response.text().trim();
+      if (transcription === "AUDIO_NECLAR" || !transcription) {
         throw new Error("Audio unclear or empty");
       }
       return transcription;
@@ -165,13 +149,9 @@ The email should:
 Return ONLY the email body text, no subject line.`;
 
     try {
-      const response = await gemini.chat.completions.create({
-        model: "gemini-2.5-flash",
-        max_tokens: 1024,
-        messages: [{ role: "user", content: prompt }],
-      });
-
-      return response.choices[0]?.message?.content || `Dear ${clientName},\n\nThank you for your interest. To provide you with an accurate quote, we need the following additional information:\n\n${missingFields.map(f => `- ${f}`).join("\n")}\n\nPlease reply to this email with these details.\n\nBest regards`;
+      const model = this.getModel();
+      const result = await model.generateContent(prompt);
+      return result.response.text() || `Dear ${clientName},\n\nThank you for your interest. To provide you with an accurate quote, we need the following additional information:\n\n${missingFields.map(f => `- ${f}`).join("\n")}\n\nPlease reply to this email with these details.\n\nBest regards`;
     } catch (error) {
       console.error("AI email generation error:", error);
       return `Dear ${clientName},\n\nThank you for your interest. To provide you with an accurate quote, we need the following additional information:\n\n${missingFields.map(f => `- ${f}`).join("\n")}\n\nPlease reply to this email with these details.\n\nBest regards`;
