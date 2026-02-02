@@ -20,6 +20,7 @@ import { aiService } from "./ai-service";
 import { pricingEngine } from "./pricing-engine";
 import { templateEngine } from "./template-engine";
 import { authService, requireAuth } from "./auth";
+import { sendTestEmail, sendNewQuoteNotification, sendOfferEmail } from "./email-service";
 
 async function ensureDemoTenant(): Promise<string> {
   const tenants = await storage.getTenants();
@@ -250,6 +251,34 @@ export async function registerRoutes(
       res.status(204).send();
     } catch (error) {
       res.status(500).json({ error: "Failed to delete domain" });
+    }
+  });
+
+  app.post("/api/domains/:id/test-email", async (req: Request, res: Response) => {
+    try {
+      const domain = await storage.getDomain(req.params.id);
+      if (!domain) return res.status(404).json({ error: "Domain not found" });
+      if (domain.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      if (!domain.smtpHost || !domain.smtpUser || !domain.smtpPassword) {
+        return res.status(400).json({ error: "SMTP nu este configurat complet" });
+      }
+      
+      const result = await sendTestEmail(domain);
+      
+      await storage.createAuditLog({
+        tenantId,
+        domainId: domain.id,
+        action: "test_email",
+        entityType: "domain",
+        entityId: domain.id,
+        newValue: { messageId: result.messageId },
+      });
+      
+      res.json({ success: true, messageId: result.messageId });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : "Eroare la trimiterea email-ului de test";
+      res.status(500).json({ error: message });
     }
   });
 
