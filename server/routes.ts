@@ -706,6 +706,17 @@ export async function registerRoutes(
   });
 
   // ========== QUOTE REQUESTS ==========
+  // Alias /api/quotes to /api/quote-requests for frontend compatibility
+  app.get("/api/quotes", async (req: Request, res: Response) => {
+    try {
+      const domainId = req.query.domainId as string | undefined;
+      const requests = await storage.getQuoteRequestsByDomain(tenantId, domainId);
+      res.json(requests);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch quote requests" });
+    }
+  });
+  
   app.get("/api/quote-requests", async (req: Request, res: Response) => {
     try {
       const domainId = req.query.domainId as string | undefined;
@@ -799,6 +810,47 @@ export async function registerRoutes(
     }
   });
 
+  // Alias for /api/quotes/:id/process
+  app.post("/api/quotes/:id/process", async (req: Request, res: Response) => {
+    try {
+      const quoteRequest = await storage.getQuoteRequest(req.params.id);
+      if (!quoteRequest) return res.status(404).json({ error: "Quote request not found" });
+      if (quoteRequest.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+      
+      const domain = await storage.getDomain(quoteRequest.domainId);
+      if (!domain) return res.status(404).json({ error: "Domain not found" });
+
+      const knowledgeDocs = await storage.getKnowledgeDocumentsByDomain(tenantId, domain.id);
+      const knowledgeContext = knowledgeDocs
+        .filter(d => d.isActive && d.textExtracted)
+        .map(d => `[${d.type}] ${d.textExtracted}`)
+        .join("\n\n");
+
+      const textToProcess = quoteRequest.transcriptText || quoteRequest.rawText || "";
+      const extractionResult = await aiService.extractQuoteData(
+        textToProcess,
+        domain.aiSystemPrompt,
+        domain.extractionSchemaJson || { requiredFields: [] },
+        knowledgeContext
+      );
+
+      const newStatus = extractionResult.missingFields.length > 0 ? "missing_details" : "ready";
+      
+      await storage.updateQuoteRequest(req.params.id, {
+        extractedJson: extractionResult.extractedData,
+        missingFields: extractionResult.missingFields,
+        status: newStatus,
+        readinessForOffer: extractionResult.missingFields.length === 0,
+      });
+
+      const updated = await storage.getQuoteRequest(req.params.id);
+      res.json(updated);
+    } catch (error) {
+      console.error("Error processing quote:", error);
+      res.status(500).json({ error: "Failed to process quote request" });
+    }
+  });
+
   app.post("/api/quote-requests/:id/process", async (req: Request, res: Response) => {
     try {
       const quoteRequest = await storage.getQuoteRequest(req.params.id);
@@ -858,6 +910,57 @@ export async function registerRoutes(
     } catch (error) {
       console.error("Error processing quote:", error);
       res.status(500).json({ error: "Failed to process quote request" });
+    }
+  });
+
+  // Alias for /api/quotes/:id/generate-offer
+  app.post("/api/quotes/:id/generate-offer", async (req: Request, res: Response) => {
+    try {
+      const quoteRequest = await storage.getQuoteRequest(req.params.id);
+      if (!quoteRequest) return res.status(404).json({ error: "Quote request not found" });
+      if (quoteRequest.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
+
+      const domain = await storage.getDomain(quoteRequest.domainId);
+      if (!domain) return res.status(404).json({ error: "Domain not found" });
+
+      const pricingVersion = await storage.getActivePricingVersion(tenantId, domain.id);
+      if (!pricingVersion) return res.status(400).json({ error: "No active pricing version" });
+
+      const pricingItems = await storage.getPricingItemsByVersion(pricingVersion.id);
+      const extractedData = quoteRequest.extractedJson || {};
+      
+      const { lineItems, totalAmount } = pricingEngine.calculatePrice(extractedData, pricingItems, pricingVersion.rulesJson);
+
+      const template = await storage.getDefaultTemplate(tenantId, domain.id);
+      const offerHtml = templateEngine.render(template?.html || "", {
+        clientName: quoteRequest.clientName || "Valued Customer",
+        clientEmail: quoteRequest.clientEmail || "",
+        lineItems,
+        totalAmount: totalAmount.toFixed(2),
+        validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString(),
+        companyName: "Demo Company",
+        ...extractedData,
+      });
+
+      const offer = await storage.createOffer({
+        tenantId,
+        domainId: domain.id,
+        quoteRequestId: quoteRequest.id,
+        pricingVersionId: pricingVersion.id,
+        status: "pending_approval",
+        editableHtml: offerHtml,
+        totalAmount: totalAmount.toFixed(2),
+        lineItemsJson: lineItems,
+        clientEmail: quoteRequest.clientEmail,
+        clientName: quoteRequest.clientName,
+        validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      });
+
+      await storage.updateQuoteRequest(req.params.id, { status: "offer_generated" });
+      res.json(offer);
+    } catch (error) {
+      console.error("Error generating offer:", error);
+      res.status(500).json({ error: "Failed to generate offer" });
     }
   });
 
@@ -1228,34 +1331,7 @@ export async function registerRoutes(
     }
   });
 
-  // ========== WIDGET CHAT ENDPOINT ==========
-  app.post("/api/widget/chat", async (req: Request, res: Response) => {
-    try {
-      const { domainId, message, sessionId } = req.body;
-      
-      const domain = await storage.getDomain(domainId);
-      if (!domain) return res.status(404).json({ error: "Domain not found" });
-      if (domain.tenantId !== tenantId) return res.status(403).json({ error: "Access denied" });
-
-      const knowledgeDocs = await storage.getKnowledgeDocumentsByDomain(tenantId, domainId);
-      const knowledgeContext = knowledgeDocs
-        .filter(d => d.isActive && d.textExtracted)
-        .map(d => `[${d.type}] ${d.textExtracted}`)
-        .join("\n\n");
-
-      const response = await aiService.chat(
-        message,
-        domain.aiSystemPrompt,
-        knowledgeContext
-      );
-
-      res.json({ response, sessionId });
-    } catch (error) {
-      console.error("Chat error:", error);
-      res.status(500).json({ error: "Failed to process chat message" });
-    }
-  });
-
+  // ========== WIDGET SUBMIT QUOTE ENDPOINT ==========
   app.post("/api/widget/submit-quote", async (req: Request, res: Response) => {
     try {
       const { domainId, transcriptText, clientName, clientEmail, clientPhone } = req.body;
@@ -1337,11 +1413,10 @@ export async function registerRoutes(
     res.send(widgetScript);
   });
 
-  // Widget chat endpoint
+  // Widget chat endpoint - v2
   app.post("/api/widget/chat", async (req: Request, res: Response) => {
-    
     try {
-      const { domainId, message, history } = req.body;
+      const { domainId, message, history, sessionId } = req.body;
       
       if (!domainId || !message) {
         return res.status(400).json({ error: "domainId and message are required" });
@@ -1366,7 +1441,47 @@ export async function registerRoutes(
         knowledgeContext
       );
 
-      res.json({ response });
+      // Create or update quote request for this session (upsert by sessionId)
+      const currentSessionId = sessionId || `widget-${Date.now()}`;
+      const fullTranscript = (history || []).map((h: any) => `${h.role}: ${h.content}`).join("\n") + `\nuser: ${message}\nassistant: ${response}`;
+      
+      // Find existing quote request for this session or create new one
+      let quoteId: string | null = null;
+      try {
+        // Search for existing quote request with this sessionId
+        const existingQuotes = await storage.getQuoteRequestsByDomain(domain.tenantId, domainId);
+        const existingQuote = existingQuotes.find(q => 
+          q.rawText?.includes(`Session: ${currentSessionId}`) && q.source === "widget"
+        );
+        
+        if (existingQuote) {
+          // Update existing quote request with new transcript
+          await storage.updateQuoteRequest(existingQuote.id, {
+            rawText: `Session: ${currentSessionId}\n\n${fullTranscript}`,
+            transcriptText: fullTranscript,
+          });
+          quoteId = existingQuote.id;
+        } else {
+          // Create new quote request for this session
+          const quoteData = {
+            tenantId: domain.tenantId,
+            domainId: domainId,
+            source: "widget" as const,
+            status: "new" as const,
+            rawText: `Session: ${currentSessionId}\n\n${fullTranscript}`,
+            transcriptText: fullTranscript,
+            extractedJson: {},
+            missingFields: [],
+            readinessForOffer: false
+          };
+          const newQuote = await storage.createQuoteRequest(quoteData);
+          quoteId = newQuote?.id || null;
+        }
+      } catch (quoteError: any) {
+        console.error("Quote creation/update error:", quoteError?.message);
+      }
+
+      res.json({ response, sessionId: currentSessionId });
     } catch (error) {
       console.error("Widget chat error:", error);
       res.status(500).json({ error: "Failed to process message" });

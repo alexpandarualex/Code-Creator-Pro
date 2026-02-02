@@ -105,6 +105,18 @@ Preferred communication style: Simple, everyday language.
 ### API Endpoints
 - `GET /health` - Health check endpoint
 - `GET /widget.js` - Embeddable widget JavaScript
-- `POST /api/widget/chat` - Widget chat API (CORS enabled)
+- `POST /api/widget/chat` - Widget chat API (CORS enabled, creates quote requests automatically)
 - `GET /api/widget/history/:sessionId` - Widget conversation history
+- `GET /api/widget/voice-config` - Returns Gemini Live API configuration for direct browser connection
 - `WS /ws/voice` - WebSocket endpoint for Gemini Live voice chat (params: domainId, sessionId)
+- `GET /api/quotes` - List quote requests (alias for /api/quote-requests)
+
+### Test Credentials
+- **Super Admin**: superadmin@platform.ro / superadmin123
+- **Demo Admin 1**: admin@tende.ro / demo123
+- **Demo Admin 2**: admin@avocat-bucuresti.ro / demo123
+
+### Recent Fixes (Feb 2026)
+- Fixed duplicate endpoint issue where widget chat was not saving quote requests
+- Added /api/quotes alias for frontend compatibility
+- Quote requests from widget conversations now automatically appear in admin dashboard
