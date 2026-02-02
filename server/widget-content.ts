@@ -13,7 +13,7 @@ export const widgetScript = `(function() {
 
   const baseUrl = document.currentScript ? 
     document.currentScript.src.replace('/widget.js', '') : 
-    'https://voicecrm-voice-driven-crm-ionut.replit.app';
+    'https://code-creator-pro.replit.app';
 
   const styles = \`
     .voicecrm-widget {
