@@ -19,7 +19,7 @@ import {
 import { aiService } from "./ai-service";
 import { pricingEngine } from "./pricing-engine";
 import { templateEngine } from "./template-engine";
-import { authService, requireAuth } from "./auth";
+import { authService, requireAuth, requireSuperAdmin } from "./auth";
 import { sendTestEmail, sendNewQuoteNotification, sendOfferEmail } from "./email-service";
 
 async function ensureDemoTenant(): Promise<string> {
@@ -143,6 +143,109 @@ export async function registerRoutes(
       });
     } catch (error) {
       res.status(500).json({ error: "Eroare la verificare sesiune" });
+    }
+  });
+
+  // ========== PUBLIC ENDPOINTS (no auth) ==========
+  app.get("/api/public/domain/:slug", async (req: Request, res: Response) => {
+    try {
+      const { slug } = req.params;
+      // Try to find by slug directly or with .ro suffix
+      let domain = await storage.getDomainBySlug(slug);
+      if (!domain) {
+        domain = await storage.getDomainBySlug(`${slug}.ro`);
+      }
+      if (!domain) {
+        return res.status(404).json({ error: "Domeniu negăsit" });
+      }
+      
+      res.json({
+        id: domain.id,
+        name: domain.name,
+        slug: domain.slug,
+        companyName: domain.companyName,
+        primaryColor: domain.primaryColor,
+      });
+    } catch (error) {
+      res.status(500).json({ error: "Eroare la căutare domeniu" });
+    }
+  });
+
+  // ========== SUPER ADMIN ENDPOINTS ==========
+  app.get("/api/admin/stats", requireSuperAdmin, async (req: Request, res: Response) => {
+    try {
+      const domains = await storage.getDomainsByTenant(tenantId);
+      const users = await storage.getUsers(tenantId);
+      const quotes = await storage.getQuoteRequests(tenantId);
+      const offers = await storage.getOffers(tenantId);
+      
+      const totalRevenue = offers
+        .filter(o => o.status === "sent" || o.status === "approved")
+        .reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+      
+      res.json({
+        totalDomains: domains.length,
+        totalUsers: users.length,
+        totalQuotes: quotes.length,
+        totalOffers: offers.length,
+        totalRevenue,
+      });
+    } catch (error) {
+      res.status(500).json({ error: "Eroare la încărcarea statisticilor" });
+    }
+  });
+
+  app.get("/api/admin/domains", requireSuperAdmin, async (req: Request, res: Response) => {
+    try {
+      const domains = await storage.getDomainsByTenant(tenantId);
+      res.json(domains);
+    } catch (error) {
+      res.status(500).json({ error: "Eroare la încărcarea domeniilor" });
+    }
+  });
+
+  app.post("/api/admin/domains", requireSuperAdmin, async (req: Request, res: Response) => {
+    try {
+      const { name, slug, companyName, description } = req.body;
+      
+      const domain = await storage.createDomain({
+        tenantId,
+        name,
+        slug,
+        companyName,
+        description,
+        aiSystemPrompt: `Ești un asistent AI pentru ${companyName || name}.`,
+        extractionSchemaJson: {
+          requiredFields: [
+            { name: "clientName", type: "string", label: "Nume client", description: "Numele clientului", required: true },
+            { name: "description", type: "string", label: "Descriere", description: "Descrierea cererii", required: true },
+          ]
+        },
+        offerRequirementsJson: { requiredApproval: true, validityDays: 30 },
+        pricingLogicType: "standard",
+        isActive: true,
+      });
+      
+      res.status(201).json(domain);
+    } catch (error) {
+      console.error("Error creating domain:", error);
+      res.status(500).json({ error: "Eroare la crearea domeniului" });
+    }
+  });
+
+  app.get("/api/admin/users", requireSuperAdmin, async (req: Request, res: Response) => {
+    try {
+      const users = await storage.getUsers(tenantId);
+      res.json(users.map(u => ({
+        id: u.id,
+        email: u.email,
+        name: u.name,
+        role: u.role,
+        domainId: u.domainId,
+        isActive: u.isActive,
+      })));
+    } catch (error) {
+      res.status(500).json({ error: "Eroare la încărcarea utilizatorilor" });
     }
   });
 

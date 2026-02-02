@@ -1,4 +1,4 @@
-import { Switch, Route, Redirect, useLocation } from "wouter";
+import { Switch, Route, Redirect, useLocation, useParams } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -20,6 +20,9 @@ import Widget from "@/pages/Widget";
 import Automations from "@/pages/Automations";
 import Settings from "@/pages/Settings";
 import Login from "@/pages/login";
+import AdminLogin from "@/pages/AdminLogin";
+import AdminDashboard from "@/pages/AdminDashboard";
+import DomainLogin from "@/pages/DomainLogin";
 import { Loader2 } from "lucide-react";
 
 function ProtectedRoute({ component: Component }: { component: React.ComponentType }) {
@@ -41,10 +44,33 @@ function ProtectedRoute({ component: Component }: { component: React.ComponentTy
   return <Component />;
 }
 
+function ProtectedAdminRoute({ component: Component }: { component: React.ComponentType }) {
+  const { isAuthenticated, isLoading, user } = useAuth();
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-screen">
+        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  if (!isAuthenticated || user?.role !== "super_admin") {
+    return <Redirect to="/admin/login" />;
+  }
+
+  return <Component />;
+}
+
 function Router() {
   return (
     <Switch>
       <Route path="/login" component={Login} />
+      <Route path="/admin/login" component={AdminLogin} />
+      <Route path="/admin">
+        <ProtectedAdminRoute component={AdminDashboard} />
+      </Route>
+      <Route path="/:slug/login" component={DomainLogin} />
       <Route path="/">
         <ProtectedRoute component={Dashboard} />
       </Route>
@@ -75,16 +101,60 @@ function Router() {
       <Route path="/settings">
         <ProtectedRoute component={Settings} />
       </Route>
+      <Route path="/:slug">
+        {(params) => <DomainDashboard slug={params.slug} />}
+      </Route>
       <Route component={NotFound} />
     </Switch>
   );
+}
+
+function DomainDashboard({ slug }: { slug: string }) {
+  const { isAuthenticated, isLoading, user, domain } = useAuth();
+  const [, navigate] = useLocation();
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    navigate(`/${slug}/login`);
+    return null;
+  }
+
+  const domainSlug = domain?.slug?.replace(".ro", "") || "";
+  if (slug !== domainSlug && user?.role !== "super_admin") {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <div className="text-center">
+          <h2 className="text-xl font-bold mb-2">Acces interzis</h2>
+          <p className="text-muted-foreground">Nu aveți acces la acest domeniu.</p>
+        </div>
+      </div>
+    );
+  }
+
+  return <Dashboard />;
 }
 
 function AuthenticatedLayout() {
   const { isAuthenticated, isLoading, user, domain, logout } = useAuth();
   const [location] = useLocation();
 
-  if (location === "/login") {
+  const isPublicRoute = location === "/login" || 
+                        location === "/admin/login" || 
+                        location.match(/^\/[^\/]+\/login$/);
+  const isAdminRoute = location.startsWith("/admin");
+
+  if (isPublicRoute) {
+    return <Router />;
+  }
+
+  if (isAdminRoute) {
     return <Router />;
   }
 
