@@ -26,11 +26,11 @@ import {
 import type { Offer, Domain } from "@shared/schema";
 
 const statusConfig: Record<string, { label: string; variant: "default" | "secondary" | "outline" | "destructive"; icon: React.ElementType; color: string }> = {
-  draft: { label: "Draft", variant: "secondary", icon: FileCheck, color: "text-muted-foreground" },
-  pending_approval: { label: "Pending Approval", variant: "outline", icon: Clock, color: "text-yellow-600" },
-  approved: { label: "Approved", variant: "outline", icon: CheckCircle2, color: "text-green-600" },
-  sent: { label: "Sent", variant: "default", icon: Send, color: "text-primary" },
-  rejected: { label: "Rejected", variant: "destructive", icon: XCircle, color: "text-destructive" },
+  draft: { label: "Ciornă", variant: "secondary", icon: FileCheck, color: "text-muted-foreground" },
+  pending_approval: { label: "Așteaptă aprobare", variant: "outline", icon: Clock, color: "text-yellow-600" },
+  approved: { label: "Aprobată", variant: "outline", icon: CheckCircle2, color: "text-green-600" },
+  sent: { label: "Trimisă", variant: "default", icon: Send, color: "text-primary" },
+  rejected: { label: "Respinsă", variant: "destructive", icon: XCircle, color: "text-destructive" },
 };
 
 function OfferCard({ offer, onView }: { offer: Offer; onView: () => void }) {

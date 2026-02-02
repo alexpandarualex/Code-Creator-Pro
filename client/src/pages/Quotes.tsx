@@ -25,11 +25,11 @@ import {
 import type { QuoteRequest, Domain } from "@shared/schema";
 
 const statusConfig: Record<string, { label: string; variant: "default" | "secondary" | "outline" | "destructive"; icon: React.ElementType }> = {
-  new: { label: "New", variant: "default", icon: MessageSquare },
-  processing: { label: "Processing", variant: "secondary", icon: Clock },
-  missing_details: { label: "Missing Details", variant: "outline", icon: AlertCircle },
-  ready: { label: "Ready", variant: "outline", icon: CheckCircle2 },
-  offer_generated: { label: "Offer Generated", variant: "outline", icon: FileCheck },
+  new: { label: "Nouă", variant: "default", icon: MessageSquare },
+  processing: { label: "Se procesează", variant: "secondary", icon: Clock },
+  missing_details: { label: "Lipsesc detalii", variant: "outline", icon: AlertCircle },
+  ready: { label: "Pregătită", variant: "outline", icon: CheckCircle2 },
+  offer_generated: { label: "Ofertă generată", variant: "outline", icon: FileCheck },
 };
 
 function QuoteCard({ quote, onView }: { quote: QuoteRequest; onView: () => void }) {
@@ -265,33 +265,33 @@ export default function Quotes() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Quote Requests</h1>
+        <h1 className="text-2xl font-bold tracking-tight" data-testid="page-title">Cereri de Ofertă</h1>
         <p className="text-muted-foreground">
-          Incoming requests from email and voice assistant
+          Cereri primite prin email și asistentul vocal
         </p>
       </div>
 
       <div className="flex flex-wrap gap-4">
         <Select value={selectedStatus} onValueChange={setSelectedStatus}>
           <SelectTrigger className="w-48" data-testid="select-filter-status">
-            <SelectValue placeholder="Filter by status" />
+            <SelectValue placeholder="Filtrează după status" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Statuses</SelectItem>
-            <SelectItem value="new">New</SelectItem>
-            <SelectItem value="processing">Processing</SelectItem>
-            <SelectItem value="missing_details">Missing Details</SelectItem>
-            <SelectItem value="ready">Ready</SelectItem>
-            <SelectItem value="offer_generated">Offer Generated</SelectItem>
+            <SelectItem value="all">Toate statusurile</SelectItem>
+            <SelectItem value="new">Nouă</SelectItem>
+            <SelectItem value="processing">Se procesează</SelectItem>
+            <SelectItem value="missing_details">Lipsesc detalii</SelectItem>
+            <SelectItem value="ready">Pregătită</SelectItem>
+            <SelectItem value="offer_generated">Ofertă generată</SelectItem>
           </SelectContent>
         </Select>
 
         <Select value={selectedDomain} onValueChange={setSelectedDomain}>
           <SelectTrigger className="w-48" data-testid="select-filter-domain">
-            <SelectValue placeholder="Filter by domain" />
+            <SelectValue placeholder="Filtrează după domeniu" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Domains</SelectItem>
+            <SelectItem value="all">Toate domeniile</SelectItem>
             {domains.map((domain) => (
               <SelectItem key={domain.id} value={domain.id}>{domain.name}</SelectItem>
             ))}
@@ -320,9 +320,9 @@ export default function Quotes() {
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">
             <MessageSquare className="h-12 w-12 text-muted-foreground/50 mb-4" />
-            <h3 className="text-lg font-medium mb-2">No quote requests yet</h3>
+            <h3 className="text-lg font-medium mb-2" data-testid="empty-quotes-title">Nicio cerere de ofertă încă</h3>
             <p className="text-sm text-muted-foreground text-center">
-              Requests will appear here when clients submit via email or voice assistant.
+              Cererile vor apărea aici când clienții le trimit prin email sau asistentul vocal.
             </p>
           </CardContent>
         </Card>

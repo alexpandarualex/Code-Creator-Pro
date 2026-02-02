@@ -10,9 +10,12 @@ import {
   Globe,
   AlertCircle,
   CheckCircle2,
-  ArrowUpRight
+  ArrowUpRight,
+  BookOpen,
+  Mic,
 } from "lucide-react";
-import type { Domain, QuoteRequest, Offer } from "@shared/schema";
+import { useAuth } from "@/lib/auth";
+import type { QuoteRequest, Offer } from "@shared/schema";
 
 function StatCard({ 
   title, 
@@ -45,7 +48,7 @@ function StatCard({
   }
 
   return (
-    <Card>
+    <Card data-testid={`stat-${title.toLowerCase().replace(/\s+/g, "-")}`}>
       <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
         <CardTitle className="text-sm font-medium">{title}</CardTitle>
         <Icon className="h-4 w-4 text-muted-foreground" />
@@ -85,10 +88,10 @@ function RecentQuotesList({ quotes, loading }: { quotes: QuoteRequest[]; loading
 
   if (quotes.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-8 text-center">
+      <div className="flex flex-col items-center justify-center py-8 text-center" data-testid="empty-quotes">
         <MessageSquare className="h-12 w-12 text-muted-foreground/50 mb-3" />
-        <p className="text-sm text-muted-foreground">No quote requests yet</p>
-        <p className="text-xs text-muted-foreground/70">Quotes will appear here when clients submit requests</p>
+        <p className="text-sm text-muted-foreground">Nicio cerere de ofertă încă</p>
+        <p className="text-xs text-muted-foreground/70">Cererile vor apărea aici când clienții le trimit</p>
       </div>
     );
   }
@@ -96,15 +99,15 @@ function RecentQuotesList({ quotes, loading }: { quotes: QuoteRequest[]; loading
   const getStatusBadge = (status: string) => {
     switch (status) {
       case "new":
-        return <Badge variant="default">New</Badge>;
+        return <Badge variant="default">Nouă</Badge>;
       case "processing":
-        return <Badge variant="secondary">Processing</Badge>;
+        return <Badge variant="secondary">Se procesează</Badge>;
       case "missing_details":
-        return <Badge variant="outline" className="border-yellow-500 text-yellow-600">Missing Details</Badge>;
+        return <Badge variant="outline" className="border-yellow-500 text-yellow-600">Lipsesc detalii</Badge>;
       case "ready":
-        return <Badge variant="outline" className="border-green-500 text-green-600">Ready</Badge>;
+        return <Badge variant="outline" className="border-green-500 text-green-600">Pregătită</Badge>;
       case "offer_generated":
-        return <Badge variant="outline" className="border-primary text-primary">Offer Generated</Badge>;
+        return <Badge variant="outline" className="border-primary text-primary">Ofertă generată</Badge>;
       default:
         return <Badge variant="outline">{status}</Badge>;
     }
@@ -113,20 +116,20 @@ function RecentQuotesList({ quotes, loading }: { quotes: QuoteRequest[]; loading
   return (
     <div className="space-y-3">
       {quotes.slice(0, 5).map((quote) => (
-        <div key={quote.id} className="flex items-center gap-3 p-3 rounded-lg border hover-elevate cursor-pointer">
+        <div key={quote.id} className="flex items-center gap-3 p-3 rounded-lg border hover-elevate cursor-pointer" data-testid={`quote-item-${quote.id}`}>
           <div className="h-10 w-10 rounded-full bg-muted flex items-center justify-center">
             {quote.source === "email" ? (
               <MessageSquare className="h-4 w-4 text-muted-foreground" />
             ) : (
-              <Globe className="h-4 w-4 text-muted-foreground" />
+              <Mic className="h-4 w-4 text-muted-foreground" />
             )}
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-sm font-medium truncate">
-              {quote.clientName || quote.clientEmail || "Anonymous"}
+              {quote.clientName || quote.clientEmail || "Anonim"}
             </p>
             <p className="text-xs text-muted-foreground">
-              {new Date(quote.createdAt).toLocaleDateString()}
+              {new Date(quote.createdAt).toLocaleDateString("ro-RO")}
             </p>
           </div>
           {getStatusBadge(quote.status)}
@@ -156,10 +159,10 @@ function RecentOffersList({ offers, loading }: { offers: Offer[]; loading: boole
 
   if (offers.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-8 text-center">
+      <div className="flex flex-col items-center justify-center py-8 text-center" data-testid="empty-offers">
         <FileCheck className="h-12 w-12 text-muted-foreground/50 mb-3" />
-        <p className="text-sm text-muted-foreground">No offers yet</p>
-        <p className="text-xs text-muted-foreground/70">Generated offers will appear here</p>
+        <p className="text-sm text-muted-foreground">Nicio ofertă încă</p>
+        <p className="text-xs text-muted-foreground/70">Ofertele generate vor apărea aici</p>
       </div>
     );
   }
@@ -178,26 +181,43 @@ function RecentOffersList({ offers, loading }: { offers: Offer[]; loading: boole
     }
   };
 
+  const getStatusLabel = (status: string) => {
+    switch (status) {
+      case "draft":
+        return "Ciornă";
+      case "pending_approval":
+        return "Așteaptă aprobare";
+      case "approved":
+        return "Aprobată";
+      case "sent":
+        return "Trimisă";
+      case "rejected":
+        return "Respinsă";
+      default:
+        return status;
+    }
+  };
+
   return (
     <div className="space-y-3">
       {offers.slice(0, 5).map((offer) => (
-        <div key={offer.id} className="flex items-center gap-3 p-3 rounded-lg border hover-elevate cursor-pointer">
+        <div key={offer.id} className="flex items-center gap-3 p-3 rounded-lg border hover-elevate cursor-pointer" data-testid={`offer-item-${offer.id}`}>
           <div className="h-10 w-10 rounded-full bg-muted flex items-center justify-center">
             {getStatusIcon(offer.status)}
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-sm font-medium truncate">
-              {offer.clientName || offer.clientEmail || `Offer #${offer.id.slice(0, 8)}`}
+              {offer.clientName || offer.clientEmail || `Ofertă #${offer.id.slice(0, 8)}`}
             </p>
             <p className="text-xs text-muted-foreground">
-              {new Date(offer.createdAt).toLocaleDateString()}
+              {new Date(offer.createdAt).toLocaleDateString("ro-RO")}
             </p>
           </div>
           <div className="text-right">
             <p className="text-sm font-medium">
-              {offer.totalAmount ? `$${Number(offer.totalAmount).toLocaleString()}` : "-"}
+              {offer.totalAmount ? `€${Number(offer.totalAmount).toLocaleString("ro-RO")}` : "-"}
             </p>
-            <Badge variant="outline" className="text-xs capitalize">{offer.status.replace("_", " ")}</Badge>
+            <Badge variant="outline" className="text-xs">{getStatusLabel(offer.status)}</Badge>
           </div>
         </div>
       ))}
@@ -206,10 +226,8 @@ function RecentOffersList({ offers, loading }: { offers: Offer[]; loading: boole
 }
 
 export default function Dashboard() {
-  const { data: domains = [], isLoading: domainsLoading } = useQuery<Domain[]>({
-    queryKey: ["/api/domains"],
-  });
-
+  const { domain } = useAuth();
+  
   const { data: quotes = [], isLoading: quotesLoading } = useQuery<QuoteRequest[]>({
     queryKey: ["/api/quotes"],
   });
@@ -224,58 +242,57 @@ export default function Dashboard() {
     totalOffers: offers.length,
     approvedOffers: offers.filter(o => o.status === "approved" || o.status === "sent").length,
     pendingOffers: offers.filter(o => o.status === "pending_approval").length,
-    activeDomains: domains.filter(d => d.isActive).length,
   };
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Dashboard</h1>
+        <h1 className="text-2xl font-bold tracking-tight" data-testid="page-title">Panou de Control</h1>
         <p className="text-muted-foreground">
-          Overview of your quote requests and offers
+          Sumar cereri de ofertă și oferte pentru {domain?.companyName || domain?.name || "domeniul tău"}
         </p>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <StatCard
-          title="Total Quotes"
+          title="Total Cereri"
           value={stats.totalQuotes}
-          description="all time requests"
+          description="toate cererile"
           icon={MessageSquare}
           loading={quotesLoading}
         />
         <StatCard
-          title="New Quotes"
+          title="Cereri Noi"
           value={stats.newQuotes}
-          description="awaiting processing"
+          description="așteaptă procesare"
           icon={Clock}
           loading={quotesLoading}
         />
         <StatCard
-          title="Offers Sent"
+          title="Oferte Trimise"
           value={stats.approvedOffers}
-          description="approved & delivered"
+          description="aprobate și livrate"
           icon={FileCheck}
           loading={offersLoading}
         />
         <StatCard
-          title="Active Domains"
-          value={stats.activeDomains}
-          description="configured services"
-          icon={Globe}
-          loading={domainsLoading}
+          title="În Așteptare"
+          value={stats.pendingOffers}
+          description="necesită aprobare"
+          icon={AlertCircle}
+          loading={offersLoading}
         />
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
             <div>
-              <CardTitle className="text-lg">Recent Quote Requests</CardTitle>
-              <CardDescription>Latest incoming requests from clients</CardDescription>
+              <CardTitle className="text-lg">Cereri Recente</CardTitle>
+              <CardDescription>Ultimele cereri de la clienți</CardDescription>
             </div>
-            <a href="/quotes" className="text-sm text-primary flex items-center gap-1 hover:underline">
-              View all <ArrowUpRight className="h-3 w-3" />
+            <a href="/quotes" className="text-sm text-primary flex items-center gap-1 hover:underline" data-testid="link-view-all-quotes">
+              Vezi toate <ArrowUpRight className="h-3 w-3" />
             </a>
           </CardHeader>
           <CardContent>
@@ -284,13 +301,13 @@ export default function Dashboard() {
         </Card>
 
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
             <div>
-              <CardTitle className="text-lg">Recent Offers</CardTitle>
-              <CardDescription>Latest generated offers</CardDescription>
+              <CardTitle className="text-lg">Oferte Recente</CardTitle>
+              <CardDescription>Ultimele oferte generate</CardDescription>
             </div>
-            <a href="/offers" className="text-sm text-primary flex items-center gap-1 hover:underline">
-              View all <ArrowUpRight className="h-3 w-3" />
+            <a href="/offers" className="text-sm text-primary flex items-center gap-1 hover:underline" data-testid="link-view-all-offers">
+              Vezi toate <ArrowUpRight className="h-3 w-3" />
             </a>
           </CardHeader>
           <CardContent>
@@ -301,45 +318,45 @@ export default function Dashboard() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-lg">Quick Actions</CardTitle>
-          <CardDescription>Common tasks to get started</CardDescription>
+          <CardTitle className="text-lg">Acțiuni Rapide</CardTitle>
+          <CardDescription>Sarcini comune pentru a începe</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <a href="/domains" className="flex items-center gap-3 p-4 rounded-lg border hover-elevate cursor-pointer">
+            <a href="/knowledge" className="flex items-center gap-3 p-4 rounded-lg border hover-elevate cursor-pointer" data-testid="action-knowledge">
               <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center">
-                <Globe className="h-5 w-5 text-primary" />
+                <BookOpen className="h-5 w-5 text-primary" />
               </div>
               <div>
-                <p className="font-medium text-sm">Configure Domain</p>
-                <p className="text-xs text-muted-foreground">Set up AI prompts & schemas</p>
+                <p className="font-medium text-sm">Bază de Cunoștințe</p>
+                <p className="text-xs text-muted-foreground">Adaugă documente noi</p>
               </div>
             </a>
-            <a href="/knowledge" className="flex items-center gap-3 p-4 rounded-lg border hover-elevate cursor-pointer">
-              <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center">
-                <FileCheck className="h-5 w-5 text-primary" />
-              </div>
-              <div>
-                <p className="font-medium text-sm">Upload Documents</p>
-                <p className="text-xs text-muted-foreground">Add to knowledge base</p>
-              </div>
-            </a>
-            <a href="/pricing" className="flex items-center gap-3 p-4 rounded-lg border hover-elevate cursor-pointer">
+            <a href="/pricing" className="flex items-center gap-3 p-4 rounded-lg border hover-elevate cursor-pointer" data-testid="action-pricing">
               <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center">
                 <TrendingUp className="h-5 w-5 text-primary" />
               </div>
               <div>
-                <p className="font-medium text-sm">Manage Pricing</p>
-                <p className="text-xs text-muted-foreground">Update costs & margins</p>
+                <p className="font-medium text-sm">Gestionare Prețuri</p>
+                <p className="text-xs text-muted-foreground">Actualizează costurile</p>
               </div>
             </a>
-            <a href="/widget" className="flex items-center gap-3 p-4 rounded-lg border hover-elevate cursor-pointer">
+            <a href="/templates" className="flex items-center gap-3 p-4 rounded-lg border hover-elevate cursor-pointer" data-testid="action-templates">
               <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center">
-                <MessageSquare className="h-5 w-5 text-primary" />
+                <FileCheck className="h-5 w-5 text-primary" />
               </div>
               <div>
-                <p className="font-medium text-sm">Get Widget Code</p>
-                <p className="text-xs text-muted-foreground">Embed voice assistant</p>
+                <p className="font-medium text-sm">Șabloane Oferte</p>
+                <p className="text-xs text-muted-foreground">Personalizează aspectul</p>
+              </div>
+            </a>
+            <a href="/widget" className="flex items-center gap-3 p-4 rounded-lg border hover-elevate cursor-pointer" data-testid="action-widget">
+              <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center">
+                <Mic className="h-5 w-5 text-primary" />
+              </div>
+              <div>
+                <p className="font-medium text-sm">Widget Vocal</p>
+                <p className="text-xs text-muted-foreground">Integrează pe site</p>
               </div>
             </a>
           </div>
