@@ -219,6 +219,16 @@ export const widgetScript = `(function() {
       animation: voicecrm-pulse 1.5s infinite;
     }
 
+    .voicecrm-voice-btn.connected {
+      background: #dcfce7;
+      border-color: #22c55e;
+    }
+
+    .voicecrm-voice-btn.playing {
+      background: #dbeafe;
+      border-color: #3b82f6;
+    }
+
     .voicecrm-voice-btn svg {
       width: 18px;
       height: 18px;
@@ -227,6 +237,14 @@ export const widgetScript = `(function() {
 
     .voicecrm-voice-btn.recording svg {
       fill: #ef4444;
+    }
+
+    .voicecrm-voice-btn.connected svg {
+      fill: #22c55e;
+    }
+
+    .voicecrm-voice-btn.playing svg {
+      fill: #3b82f6;
     }
 
     @keyframes voicecrm-pulse {
@@ -258,6 +276,18 @@ export const widgetScript = `(function() {
       0%, 80%, 100% { transform: scale(0.8); }
       40% { transform: scale(1.2); }
     }
+
+    .voicecrm-voice-status {
+      font-size: 12px;
+      color: #6b7280;
+      text-align: center;
+      padding: 4px;
+      display: none;
+    }
+
+    .voicecrm-voice-status.visible {
+      display: block;
+    }
   \`;
 
   const styleEl = document.createElement('style');
@@ -279,11 +309,12 @@ export const widgetScript = `(function() {
       </div>
       <div class="voicecrm-messages" id="voicecrm-messages">
         <div class="voicecrm-message bot">
-          Bună ziua! Sunt asistentul virtual. Cu ce vă pot ajuta astăzi?
+          Bună ziua! Sunt asistentul vocal. Apăsați butonul de microfon pentru a vorbi cu mine sau scrieți un mesaj.
         </div>
       </div>
+      <div class="voicecrm-voice-status" id="voicecrm-voice-status"></div>
       <div class="voicecrm-input-area">
-        <button class="voicecrm-voice-btn" id="voicecrm-voice" title="Apăsați pentru a vorbi">
+        <button class="voicecrm-voice-btn" id="voicecrm-voice" title="Apăsați pentru conversație vocală">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
             <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
             <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
@@ -314,18 +345,29 @@ export const widgetScript = `(function() {
   const input = document.getElementById('voicecrm-input');
   const sendBtn = document.getElementById('voicecrm-send');
   const voiceBtn = document.getElementById('voicecrm-voice');
+  const voiceStatus = document.getElementById('voicecrm-voice-status');
 
   let isOpen = false;
-  let isRecording = false;
-  let mediaRecorder = null;
-  let audioChunks = [];
   let conversationHistory = [];
+  
+  // Voice chat state
+  let voiceWs = null;
+  let isVoiceConnected = false;
+  let isRecording = false;
+  let isPlaying = false;
+  let audioContext = null;
+  let mediaStream = null;
+  let processor = null;
+  let audioQueue = [];
+  let isPlayingAudio = false;
 
   function toggleDialog() {
     isOpen = !isOpen;
     dialog.classList.toggle('open', isOpen);
     if (isOpen) {
       input.focus();
+    } else {
+      disconnectVoice();
     }
   }
 
@@ -350,6 +392,22 @@ export const widgetScript = `(function() {
   function hideTyping() {
     const typing = document.getElementById('voicecrm-typing');
     if (typing) typing.remove();
+  }
+
+  function setVoiceStatus(text) {
+    voiceStatus.textContent = text;
+    voiceStatus.classList.toggle('visible', !!text);
+  }
+
+  function updateVoiceButton() {
+    voiceBtn.classList.remove('recording', 'connected', 'playing');
+    if (isRecording) {
+      voiceBtn.classList.add('recording');
+    } else if (isPlaying) {
+      voiceBtn.classList.add('playing');
+    } else if (isVoiceConnected) {
+      voiceBtn.classList.add('connected');
+    }
   }
 
   async function sendMessage(text) {
@@ -392,71 +450,234 @@ export const widgetScript = `(function() {
     sendBtn.disabled = false;
   }
 
-  async function startRecording() {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaRecorder = new MediaRecorder(stream);
-      audioChunks = [];
+  function getVoiceWsUrl() {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsBase = baseUrl.replace('https://', '').replace('http://', '');
+    const sessionId = 'voice-' + Math.random().toString(36).substring(2, 15);
+    return protocol + '//' + wsBase + '/ws/voice?domainId=' + domainId + '&sessionId=' + sessionId;
+  }
 
-      mediaRecorder.ondataavailable = function(event) {
-        audioChunks.push(event.data);
-      };
+  function playAudioChunk(base64Data) {
+    if (!audioContext) {
+      audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
+    }
 
-      mediaRecorder.onstop = async function() {
-        const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
-        stream.getTracks().forEach(function(track) { track.stop(); });
-        await processAudio(audioBlob);
-      };
+    const binaryString = atob(base64Data);
+    const bytes = new Uint8Array(binaryString.length);
+    for (let i = 0; i < binaryString.length; i++) {
+      bytes[i] = binaryString.charCodeAt(i);
+    }
 
-      mediaRecorder.start();
-      isRecording = true;
-      voiceBtn.classList.add('recording');
-    } catch (error) {
-      console.error('Microphone access denied:', error);
-      alert('Vă rugăm să permiteți accesul la microfon pentru a utiliza funcția vocală.');
+    const pcm16 = new Int16Array(bytes.buffer);
+    const floatData = new Float32Array(pcm16.length);
+    for (let i = 0; i < pcm16.length; i++) {
+      floatData[i] = pcm16[i] / 32768.0;
+    }
+
+    audioQueue.push(floatData);
+
+    if (!isPlayingAudio) {
+      isPlayingAudio = true;
+      isPlaying = true;
+      updateVoiceButton();
+      playNextChunk();
     }
   }
 
-  function stopRecording() {
-    if (mediaRecorder && isRecording) {
-      mediaRecorder.stop();
+  function playNextChunk() {
+    if (audioQueue.length === 0) {
+      isPlayingAudio = false;
+      isPlaying = false;
+      updateVoiceButton();
+      return;
+    }
+
+    const chunk = audioQueue.shift();
+    const buffer = audioContext.createBuffer(1, chunk.length, 24000);
+    buffer.getChannelData(0).set(chunk);
+
+    const source = audioContext.createBufferSource();
+    source.buffer = buffer;
+    source.connect(audioContext.destination);
+    source.onended = playNextChunk;
+    source.start();
+  }
+
+  async function connectVoice() {
+    if (voiceWs && voiceWs.readyState === WebSocket.OPEN) {
+      return;
+    }
+
+    setVoiceStatus('Se conectează...');
+
+    voiceWs = new WebSocket(getVoiceWsUrl());
+
+    voiceWs.onopen = function() {
+      console.log('[VoiceCRM] WebSocket connected');
+    };
+
+    voiceWs.onmessage = function(event) {
+      try {
+        const message = JSON.parse(event.data);
+
+        switch (message.type) {
+          case 'connected':
+            console.log('[VoiceCRM] Session connected');
+            break;
+          case 'ready':
+            console.log('[VoiceCRM] Gemini ready');
+            isVoiceConnected = true;
+            updateVoiceButton();
+            setVoiceStatus('Conectat - Vorbiți acum');
+            startMicrophoneCapture();
+            break;
+          case 'audio':
+            if (message.data) {
+              playAudioChunk(message.data);
+            }
+            break;
+          case 'transcript':
+            if (message.role === 'assistant' && message.text) {
+              // Update or create assistant message
+              let lastBotMsg = messagesContainer.querySelector('.voicecrm-message.bot:last-child');
+              if (lastBotMsg && lastBotMsg.dataset.streaming === 'true') {
+                lastBotMsg.textContent += message.text;
+              } else {
+                const newMsg = addMessage(message.text, false);
+                newMsg.dataset.streaming = 'true';
+              }
+            }
+            break;
+          case 'turnComplete':
+            const streamingMsg = messagesContainer.querySelector('.voicecrm-message.bot[data-streaming="true"]');
+            if (streamingMsg) {
+              streamingMsg.dataset.streaming = 'false';
+              conversationHistory.push({ role: 'assistant', content: streamingMsg.textContent });
+            }
+            break;
+          case 'error':
+            console.error('[VoiceCRM] Error:', message.message);
+            setVoiceStatus('Eroare: ' + message.message);
+            disconnectVoice();
+            break;
+          case 'closed':
+            isVoiceConnected = false;
+            updateVoiceButton();
+            setVoiceStatus('');
+            break;
+        }
+      } catch (error) {
+        console.error('[VoiceCRM] Parse error:', error);
+      }
+    };
+
+    voiceWs.onerror = function(error) {
+      console.error('[VoiceCRM] WebSocket error:', error);
+      setVoiceStatus('Eroare de conexiune');
+      disconnectVoice();
+    };
+
+    voiceWs.onclose = function() {
+      console.log('[VoiceCRM] WebSocket closed');
+      isVoiceConnected = false;
       isRecording = false;
-      voiceBtn.classList.remove('recording');
-    }
+      updateVoiceButton();
+      setVoiceStatus('');
+    };
   }
 
-  async function processAudio(audioBlob) {
-    showTyping();
-
+  async function startMicrophoneCapture() {
     try {
-      const formData = new FormData();
-      formData.append('audio', audioBlob, 'recording.webm');
-      formData.append('domainId', domainId);
-
-      const response = await fetch(baseUrl + '/api/widget/voice', {
-        method: 'POST',
-        body: formData,
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          sampleRate: 16000,
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+        },
       });
 
-      if (!response.ok) throw new Error('Failed to process voice');
-
-      const data = await response.json();
-      hideTyping();
-
-      if (data.transcript) {
-        addMessage(data.transcript, true);
-        conversationHistory.push({ role: 'user', content: data.transcript });
+      if (!audioContext) {
+        audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
       }
 
-      if (data.response) {
-        addMessage(data.response, false);
-        conversationHistory.push({ role: 'assistant', content: data.response });
-      }
+      const source = audioContext.createMediaStreamSource(mediaStream);
+      processor = audioContext.createScriptProcessor(4096, 1, 1);
+
+      processor.onaudioprocess = function(e) {
+        if (!voiceWs || voiceWs.readyState !== WebSocket.OPEN) return;
+
+        const inputData = e.inputBuffer.getChannelData(0);
+        const pcm16 = new Int16Array(inputData.length);
+        for (let i = 0; i < inputData.length; i++) {
+          const s = Math.max(-1, Math.min(1, inputData[i]));
+          pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+        }
+
+        const bytes = new Uint8Array(pcm16.buffer);
+        let binary = '';
+        for (let i = 0; i < bytes.length; i++) {
+          binary += String.fromCharCode(bytes[i]);
+        }
+        const base64 = btoa(binary);
+
+        voiceWs.send(JSON.stringify({
+          type: 'audio',
+          data: base64,
+        }));
+      };
+
+      source.connect(processor);
+      processor.connect(audioContext.destination);
+
+      isRecording = true;
+      updateVoiceButton();
+      setVoiceStatus('Înregistrez... Vorbiți acum');
 
     } catch (error) {
-      hideTyping();
-      addMessage('Ne pare rău, nu am putut procesa mesajul vocal. Vă rugăm să încercați din nou.', false);
-      console.error('VoiceCRM voice error:', error);
+      console.error('[VoiceCRM] Microphone error:', error);
+      setVoiceStatus('Eroare microfon - verificați permisiunile');
+      disconnectVoice();
+    }
+  }
+
+  function stopMicrophoneCapture() {
+    if (processor) {
+      processor.disconnect();
+      processor = null;
+    }
+
+    if (mediaStream) {
+      mediaStream.getTracks().forEach(function(track) { track.stop(); });
+      mediaStream = null;
+    }
+
+    isRecording = false;
+    updateVoiceButton();
+  }
+
+  function disconnectVoice() {
+    stopMicrophoneCapture();
+
+    if (voiceWs) {
+      voiceWs.send(JSON.stringify({ type: 'end' }));
+      voiceWs.close();
+      voiceWs = null;
+    }
+
+    audioQueue = [];
+    isPlayingAudio = false;
+    isVoiceConnected = false;
+    isPlaying = false;
+    updateVoiceButton();
+    setVoiceStatus('');
+  }
+
+  function toggleVoice() {
+    if (isVoiceConnected) {
+      disconnectVoice();
+    } else {
+      connectVoice();
     }
   }
 
@@ -479,13 +700,7 @@ export const widgetScript = `(function() {
     input.style.height = Math.min(input.scrollHeight, 100) + 'px';
   });
 
-  voiceBtn.addEventListener('click', function() {
-    if (isRecording) {
-      stopRecording();
-    } else {
-      startRecording();
-    }
-  });
+  voiceBtn.addEventListener('click', toggleVoice);
 
   document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape' && isOpen) {

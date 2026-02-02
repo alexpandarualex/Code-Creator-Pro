@@ -24,6 +24,7 @@ import {
   insertMessageSchema,
 } from "@shared/schema";
 import { aiService } from "./ai-service";
+import { createGeminiLiveProxy } from "./gemini-live";
 import { pricingEngine } from "./pricing-engine";
 import { templateEngine } from "./template-engine";
 import { authService, requireAuth, requireSuperAdmin } from "./auth";
@@ -1476,6 +1477,49 @@ export async function registerRoutes(
     });
 
     ws.send(JSON.stringify({ type: "connected", sessionId }));
+  });
+
+  // ========== WEBSOCKET FOR GEMINI LIVE VOICE ==========
+  const voiceWss = new WebSocketServer({ server: httpServer, path: "/ws/voice" });
+
+  voiceWss.on("connection", async (ws: WebSocket, req) => {
+    const url = new URL(req.url || "", `http://${req.headers.host}`);
+    const domainId = url.searchParams.get("domainId");
+    const sessionId = url.searchParams.get("sessionId") || crypto.randomUUID();
+
+    console.log("[Voice] New connection, domainId:", domainId, "sessionId:", sessionId);
+
+    if (!domainId) {
+      ws.send(JSON.stringify({ type: "error", message: "domainId required" }));
+      ws.close();
+      return;
+    }
+
+    const domain = await storage.getDomain(domainId);
+    if (!domain) {
+      ws.send(JSON.stringify({ type: "error", message: "Domain not found" }));
+      ws.close();
+      return;
+    }
+
+    const knowledgeDocs = await storage.getKnowledgeDocumentsByDomain(domain.tenantId, domain.id);
+    const knowledgeContext = knowledgeDocs
+      .filter(d => d.isActive && d.textExtracted)
+      .map(d => `[${d.type}] ${d.textExtracted}`)
+      .join("\n\n");
+
+    const systemPrompt = `${domain.aiSystemPrompt || "Ești un asistent vocal pentru servicii. Ajuți clienții cu informații și cereri de ofertă."}
+
+CONTEXT DIN BAZA DE CUNOȘTINȚE:
+${knowledgeContext || "Nu există informații suplimentare disponibile."}
+
+INSTRUCȚIUNI:
+- Răspunzi DOAR în limba română
+- Fii prietenos și profesionist
+- Oferă informații clare și concise
+- Dacă nu știi ceva, îndrumă clientul să contacteze compania direct`;
+
+    createGeminiLiveProxy(ws, sessionId, systemPrompt);
   });
 
   return httpServer;
