@@ -13,7 +13,12 @@ export function serveStatic(app: Express) {
   app.use(express.static(distPath));
 
   // fall through to index.html if the file doesn't exist
-  app.use("/{*path}", (_req, res) => {
+  // IMPORTANT: Exclude WebSocket paths from catch-all to allow upgrade
+  app.use("/{*path}", (req, res, next) => {
+    // Skip WebSocket upgrade requests
+    if (req.url.startsWith('/ws/') || req.headers.upgrade === 'websocket') {
+      return next();
+    }
     res.sendFile(path.resolve(distPath, "index.html"));
   });
 }
