@@ -2,6 +2,8 @@ import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import session from "express-session";
+import connectPgSimple from "connect-pg-simple";
+import { pool } from "./db";
 import cors from "cors";
 import multer from "multer";
 import { storage } from "./storage";
@@ -54,9 +56,16 @@ export async function registerRoutes(
   // CORS for widget endpoints - must be before session middleware
   app.use("/api/widget", cors({ origin: true }));
 
-  // Session configuration
+  // Session configuration with PostgreSQL store for production
+  const PgSession = connectPgSimple(session);
+  
   app.use(
     session({
+      store: new PgSession({
+        pool: pool,
+        tableName: "session",
+        createTableIfMissing: true,
+      }),
       secret: process.env.SESSION_SECRET || "voicecrm-secret-key-2024",
       resave: false,
       saveUninitialized: false,
