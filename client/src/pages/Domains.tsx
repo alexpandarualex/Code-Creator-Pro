@@ -18,9 +18,11 @@ import { Plus, Globe, Settings, FileText, Trash2, Edit } from "lucide-react";
 import type { Domain } from "@shared/schema";
 
 const domainFormSchema = z.object({
-  name: z.string().min(2, "Name must be at least 2 characters"),
+  name: z.string().min(2, "Numele trebuie să aibă cel puțin 2 caractere"),
+  slug: z.string().min(3, "Slug-ul trebuie să aibă cel puțin 3 caractere"),
+  companyName: z.string().optional(),
   description: z.string().optional(),
-  aiSystemPrompt: z.string().min(10, "System prompt must be at least 10 characters"),
+  aiSystemPrompt: z.string().min(10, "System prompt trebuie să aibă cel puțin 10 caractere"),
   extractionSchemaJson: z.string().transform((val, ctx) => {
     try {
       return JSON.parse(val);
@@ -115,11 +117,12 @@ function DomainFormDialog({
     resolver: zodResolver(domainFormSchema),
     defaultValues: {
       name: domain?.name || "",
+      slug: domain?.slug || "",
+      companyName: domain?.companyName || "",
       description: domain?.description || "",
-      aiSystemPrompt: domain?.aiSystemPrompt || `You are a helpful assistant for {domain_name}. 
-Your goal is to collect all necessary information from the client to generate a quote.
-Be professional, friendly, and ask clarifying questions when needed.
-Only ask questions from the extraction schema.`,
+      aiSystemPrompt: domain?.aiSystemPrompt || `Ești un asistent AI pentru {domain_name}. 
+Scopul tău este să colectezi toate informațiile necesare de la client pentru a genera o ofertă.
+Fii profesionist, prietenos și pune întrebări de clarificare când este necesar.`,
       extractionSchemaJson: JSON.stringify(
         domain?.extractionSchemaJson || {
           requiredFields: [
@@ -158,9 +161,9 @@ Only ask questions from the extraction schema.`,
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{isEditing ? "Edit Domain" : "Create New Domain"}</DialogTitle>
+          <DialogTitle>{isEditing ? "Editează Domeniu" : "Creează Domeniu Nou"}</DialogTitle>
           <DialogDescription>
-            Configure the AI behavior and data extraction for this service domain.
+            Configurează comportamentul AI și extracția datelor pentru acest domeniu.
           </DialogDescription>
         </DialogHeader>
 
@@ -172,9 +175,40 @@ Only ask questions from the extraction schema.`,
                 name="name"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Domain Name</FormLabel>
+                    <FormLabel>Nume Domeniu</FormLabel>
                     <FormControl>
-                      <Input placeholder="e.g., Pergolas, Legal Consulting" {...field} data-testid="input-domain-name" />
+                      <Input placeholder="ex: Pergole & Terase" {...field} data-testid="input-domain-name" />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name="slug"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Slug (URL)</FormLabel>
+                    <FormControl>
+                      <Input placeholder="ex: tende.ro (doar domeniul)" {...field} data-testid="input-domain-slug" />
+                    </FormControl>
+                    <FormDescription>Introdu doar numele domeniului, fără https:// sau www.</FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormField
+                control={form.control}
+                name="companyName"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Nume Companie</FormLabel>
+                    <FormControl>
+                      <Input placeholder="ex: PergolaTrade SRL" {...field} data-testid="input-company-name" />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -186,7 +220,7 @@ Only ask questions from the extraction schema.`,
                 name="pricingLogicType"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Pricing Logic</FormLabel>
+                    <FormLabel>Tip Preturi</FormLabel>
                     <FormControl>
                       <Input placeholder="standard, hourly, fixed" {...field} data-testid="input-pricing-logic" />
                     </FormControl>
@@ -201,10 +235,10 @@ Only ask questions from the extraction schema.`,
               name="description"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Description</FormLabel>
+                  <FormLabel>Descriere</FormLabel>
                   <FormControl>
                     <Textarea 
-                      placeholder="Brief description of this service domain..."
+                      placeholder="Descriere scurtă a domeniului de servicii..."
                       className="min-h-[60px]"
                       {...field} 
                       data-testid="input-domain-description"
@@ -220,14 +254,14 @@ Only ask questions from the extraction schema.`,
               name="aiSystemPrompt"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>AI System Prompt</FormLabel>
+                  <FormLabel>Prompt AI</FormLabel>
                   <FormDescription>
-                    Instructions for the AI when handling conversations for this domain.
+                    Instrucțiuni pentru AI când gestionează conversațiile pentru acest domeniu.
                   </FormDescription>
                   <FormControl>
                     <Textarea 
                       className="min-h-[120px] font-mono text-sm"
-                      placeholder="You are a helpful assistant..."
+                      placeholder="Ești un asistent AI..."
                       {...field} 
                       data-testid="input-ai-prompt"
                     />
@@ -242,9 +276,9 @@ Only ask questions from the extraction schema.`,
               name="extractionSchemaJson"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Extraction Schema (JSON)</FormLabel>
+                  <FormLabel>Schema Extracție (JSON)</FormLabel>
                   <FormDescription>
-                    Define the required fields the AI should extract from client conversations.
+                    Definește câmpurile pe care AI-ul trebuie să le extragă din conversații.
                   </FormDescription>
                   <FormControl>
                     <Textarea 
@@ -265,9 +299,9 @@ Only ask questions from the extraction schema.`,
               render={({ field }) => (
                 <FormItem className="flex items-center justify-between rounded-lg border p-3">
                   <div className="space-y-0.5">
-                    <FormLabel className="text-base">Active</FormLabel>
+                    <FormLabel className="text-base">Activ</FormLabel>
                     <FormDescription>
-                      Enable this domain for quote processing
+                      Activează acest domeniu pentru procesarea cererilor de ofertă
                     </FormDescription>
                   </div>
                   <FormControl>
@@ -279,10 +313,10 @@ Only ask questions from the extraction schema.`,
 
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-                Cancel
+                Anulează
               </Button>
               <Button type="submit" disabled={mutation.isPending} data-testid="button-save-domain">
-                {mutation.isPending ? "Saving..." : isEditing ? "Update Domain" : "Create Domain"}
+                {mutation.isPending ? "Se salvează..." : isEditing ? "Actualizează" : "Creează Domeniu"}
               </Button>
             </div>
           </form>
