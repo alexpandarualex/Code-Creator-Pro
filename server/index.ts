@@ -3,6 +3,7 @@ import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
 import { ensureSuperAdmin } from "./ensureSuperAdmin";
+import { widgetScript } from "./widget-content";
 
 const app = express();
 const httpServer = createServer(app);
@@ -75,6 +76,14 @@ app.use((req, res, next) => {
     }
 
     return res.status(status).json({ message });
+  });
+
+  // Widget.js route - must be before serveStatic to work in production
+  app.get("/widget.js", (_req: Request, res: Response) => {
+    res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.send(widgetScript);
   });
 
   // importantly only setup vite in development and after
