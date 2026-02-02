@@ -2,6 +2,7 @@ import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import session from "express-session";
+import cors from "cors";
 import { storage } from "./storage";
 import { widgetScript } from "./widget-content";
 import { z } from "zod";
@@ -46,6 +47,9 @@ export async function registerRoutes(
   if (process.env.NODE_ENV === "production") {
     app.set("trust proxy", 1);
   }
+
+  // CORS for widget endpoints - must be before session middleware
+  app.use("/api/widget", cors({ origin: true }));
 
   // Session configuration
   app.use(
@@ -1308,6 +1312,8 @@ export async function registerRoutes(
 
   // ========== WIDGET ENDPOINTS ==========
   
+  // CORS already applied at top of registerRoutes for /api/widget
+
   // Serve widget.js - inline script for guaranteed availability
   app.get("/widget.js", (_req: Request, res: Response) => {
     res.setHeader("Content-Type", "application/javascript; charset=utf-8");
@@ -1316,16 +1322,8 @@ export async function registerRoutes(
     res.send(widgetScript);
   });
 
-  // Widget chat endpoint (CORS enabled for external sites)
-  app.options("/api/widget/chat", (req: Request, res: Response) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-    res.sendStatus(204);
-  });
-
+  // Widget chat endpoint
   app.post("/api/widget/chat", async (req: Request, res: Response) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
     
     try {
       const { domainId, message, history } = req.body;
@@ -1361,15 +1359,7 @@ export async function registerRoutes(
   });
 
   // Widget voice endpoint
-  app.options("/api/widget/voice", (req: Request, res: Response) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-    res.sendStatus(204);
-  });
-
   app.post("/api/widget/voice", async (req: Request, res: Response) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
     
     try {
       const { domainId, transcript } = req.body;
