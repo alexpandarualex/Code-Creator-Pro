@@ -2,6 +2,8 @@ import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import session from "express-session";
+import path from "path";
+import { fileURLToPath } from "url";
 import { storage } from "./storage";
 import { z } from "zod";
 import {
@@ -1302,6 +1304,97 @@ export async function registerRoutes(
       res.json(messages);
     } catch (error) {
       res.status(500).json({ error: "Failed to fetch messages" });
+    }
+  });
+
+  // ========== WIDGET ENDPOINTS ==========
+  
+  // Serve widget.js
+  app.get("/widget.js", (_req: Request, res: Response) => {
+    const __filename = fileURLToPath(import.meta.url);
+    const __dirname = path.dirname(__filename);
+    const widgetPath = path.resolve(__dirname, "widget.js");
+    res.setHeader("Content-Type", "application/javascript");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.sendFile(widgetPath);
+  });
+
+  // Widget chat endpoint (CORS enabled for external sites)
+  app.options("/api/widget/chat", (req: Request, res: Response) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.sendStatus(204);
+  });
+
+  app.post("/api/widget/chat", async (req: Request, res: Response) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    
+    try {
+      const { domainId, message, history } = req.body;
+      
+      if (!domainId || !message) {
+        return res.status(400).json({ error: "domainId and message are required" });
+      }
+
+      const domain = await storage.getDomain(domainId);
+      if (!domain) {
+        return res.status(404).json({ error: "Domain not found" });
+      }
+
+      const knowledgeDocs = await storage.getKnowledgeDocumentsByDomain(domain.tenantId, domainId);
+      const knowledgeContext = knowledgeDocs
+        .filter(d => d.isActive && d.textExtracted)
+        .map(d => `[${d.type}] ${d.textExtracted}`)
+        .join("\n\n");
+
+      const systemPrompt = domain.aiSystemPrompt || `Ești un asistent virtual pentru ${domain.companyName || domain.name}. Ajută clienții cu întrebările lor într-un mod profesional și prietenos. Răspunde în limba română.`;
+
+      const response = await aiService.chat(
+        message,
+        systemPrompt,
+        knowledgeContext
+      );
+
+      res.json({ response });
+    } catch (error) {
+      console.error("Widget chat error:", error);
+      res.status(500).json({ error: "Failed to process message" });
+    }
+  });
+
+  // Widget voice endpoint
+  app.options("/api/widget/voice", (req: Request, res: Response) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.sendStatus(204);
+  });
+
+  app.post("/api/widget/voice", async (req: Request, res: Response) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    
+    try {
+      const { domainId, transcript } = req.body;
+      
+      if (!domainId) {
+        return res.status(400).json({ error: "domainId is required" });
+      }
+
+      const domain = await storage.getDomain(domainId);
+      if (!domain) {
+        return res.status(404).json({ error: "Domain not found" });
+      }
+
+      // For now, voice transcription would need speech-to-text service
+      // Return a helpful message directing to text chat
+      res.json({ 
+        transcript: transcript || "",
+        response: "Funcția vocală este în curs de implementare. Vă rugăm să utilizați chat-ul text pentru moment." 
+      });
+    } catch (error) {
+      console.error("Widget voice error:", error);
+      res.status(500).json({ error: "Failed to process voice message" });
     }
   });
 
