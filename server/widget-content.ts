@@ -532,7 +532,8 @@ export const widgetScript = `(function() {
     }
 
     const wsUrl = getGeminiLiveUrl(config.apiKey);
-    console.log('[VoiceCRM] Connecting directly to Gemini Live API');
+    console.log('[VoiceCRM] Voice config received:', { model: config.model, voiceName: config.voiceName });
+    console.log('[VoiceCRM] Connecting to:', wsUrl.substring(0, 80) + '...');
     
     try {
       voiceWs = new WebSocket(wsUrl);
@@ -543,7 +544,7 @@ export const widgetScript = `(function() {
     }
 
     voiceWs.onopen = function() {
-      console.log('[VoiceCRM] Connected to Gemini Live API, sending setup...');
+      console.log('[VoiceCRM] WebSocket connected! Sending setup message...');
       
       // Send setup message to Gemini
       const setupMessage = {
@@ -554,7 +555,7 @@ export const widgetScript = `(function() {
             speechConfig: {
               voiceConfig: {
                 prebuiltVoiceConfig: {
-                  voiceName: config.voiceName || 'Orus'
+                  voiceName: config.voiceName || 'Aoede'
                 }
               }
             }
@@ -565,6 +566,7 @@ export const widgetScript = `(function() {
         }
       };
       
+      console.log('[VoiceCRM] Setup message:', JSON.stringify(setupMessage).substring(0, 200) + '...');
       voiceWs.send(JSON.stringify(setupMessage));
     };
 

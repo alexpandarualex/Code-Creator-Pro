@@ -1407,9 +1407,9 @@ INSTRUCȚIUNI:
       // Return API key and config for direct Gemini Live connection
       res.json({
         apiKey: process.env.GOOGLE_API_KEY,
-        model: "models/gemini-2.5-flash-preview-native-audio-dialog",
+        model: "models/gemini-2.5-flash-native-audio-latest",
         systemPrompt,
-        voiceName: "Orus"
+        voiceName: "Aoede"
       });
     } catch (error) {
       console.error("Voice config error:", error);
