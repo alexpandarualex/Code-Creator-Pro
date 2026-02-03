@@ -1513,11 +1513,13 @@ export async function registerRoutes(
 CONTEXT DIN BAZA DE CUNOȘTINȚE:
 ${knowledgeContext || "Nu există informații suplimentare disponibile."}
 
-INSTRUCȚIUNI:
+INSTRUCȚIUNI CRITICE:
+- IMPORTANT: Tu TREBUIE să începi conversația! La primul mesaj, salută clientul și întreabă "Bună ziua! Cu ce vă pot ajuta?"
 - Răspunzi DOAR în limba română
 - Fii prietenos și profesionist
 - Oferă informații clare și concise
-- Dacă nu știi ceva, îndrumă clientul să contacteze compania direct`;
+- Dacă nu știi ceva, îndrumă clientul să contacteze compania direct
+- Vorbește natural, cu propoziții scurte, potrivite pentru voce`;
 
       // Return API key and config for direct Gemini Live connection
       res.json({

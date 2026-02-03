@@ -546,21 +546,21 @@ export const widgetScript = `(function() {
     voiceWs.onopen = function() {
       console.log('[VoiceCRM] WebSocket connected! Sending setup message...');
       
-      // Send setup message to Gemini
+      // Send setup message to Gemini Live API (using snake_case as required by API)
       const setupMessage = {
         setup: {
           model: config.model,
-          generationConfig: {
-            responseModalities: ['AUDIO', 'TEXT'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: {
-                  voiceName: config.voiceName || 'Aoede'
+          generation_config: {
+            response_modalities: ['AUDIO', 'TEXT'],
+            speech_config: {
+              voice_config: {
+                prebuilt_voice_config: {
+                  voice_name: config.voiceName || 'Aoede'
                 }
               }
             }
           },
-          systemInstruction: {
+          system_instruction: {
             parts: [{ text: config.systemPrompt }]
           }
         }
@@ -575,25 +575,43 @@ export const widgetScript = `(function() {
         const message = JSON.parse(event.data);
         console.log('[VoiceCRM] Received:', Object.keys(message));
 
-        // Handle setup complete
-        if (message.setupComplete) {
+        // Handle setup complete (support both camelCase and snake_case)
+        if (message.setupComplete || message.setup_complete) {
           console.log('[VoiceCRM] Gemini setup complete');
           isVoiceConnected = true;
           updateVoiceButton();
-          setVoiceStatus('Conectat - Vorbiți acum');
-          startMicrophoneCapture();
+          setVoiceStatus('Conectat - Aștept răspuns...');
+          
+          // Request AI to start the conversation by greeting the user
+          console.log('[VoiceCRM] Requesting AI to start conversation...');
+          voiceWs.send(JSON.stringify({
+            client_content: {
+              turns: [{
+                role: 'user',
+                parts: [{ text: 'Bună! Cu ce mă poți ajuta?' }]
+              }],
+              turn_complete: true
+            }
+          }));
+          
+          // Start microphone capture after a delay to let AI speak first
+          setTimeout(function() {
+            startMicrophoneCapture();
+          }, 1000);
           return;
         }
 
-        // Handle server content (audio/text responses)
-        if (message.serverContent) {
-          const content = message.serverContent;
+        // Handle server content (audio/text responses) - support both snake_case and camelCase
+        const serverContent = message.serverContent || message.server_content;
+        if (serverContent) {
+          const modelTurn = serverContent.modelTurn || serverContent.model_turn;
           
-          if (content.modelTurn && content.modelTurn.parts) {
-            for (const part of content.modelTurn.parts) {
+          if (modelTurn && modelTurn.parts) {
+            for (const part of modelTurn.parts) {
               // Handle audio response
-              if (part.inlineData && part.inlineData.data) {
-                playAudioChunk(part.inlineData.data);
+              const inlineData = part.inlineData || part.inline_data;
+              if (inlineData && inlineData.data) {
+                playAudioChunk(inlineData.data);
               }
               // Handle text response
               if (part.text) {
@@ -608,12 +626,14 @@ export const widgetScript = `(function() {
             }
           }
           
-          if (content.turnComplete) {
+          const turnComplete = serverContent.turnComplete || serverContent.turn_complete;
+          if (turnComplete) {
             const streamingMsg = messagesContainer.querySelector('.voicecrm-message.bot[data-streaming="true"]');
             if (streamingMsg) {
               streamingMsg.dataset.streaming = 'false';
               conversationHistory.push({ role: 'assistant', content: streamingMsg.textContent });
             }
+            setVoiceStatus('Conectat - Vorbiți acum');
           }
         }
 
@@ -678,11 +698,11 @@ export const widgetScript = `(function() {
         }
         const base64 = btoa(binary);
 
-        // Send audio in Gemini Live API format
+        // Send audio in Gemini Live API format (snake_case)
         voiceWs.send(JSON.stringify({
-          realtimeInput: {
-            mediaChunks: [{
-              mimeType: 'audio/pcm;rate=16000',
+          realtime_input: {
+            media_chunks: [{
+              mime_type: 'audio/pcm;rate=16000',
               data: base64
             }]
           }
